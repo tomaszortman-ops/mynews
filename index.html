@@ -10,20 +10,10 @@
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <style>
+  /* Colours are set by the script from the chosen palette; these are just first-paint defaults */
   :root {
     --bg: #f6f4ef; --surface: #ffffff; --text: #1b1d21; --muted: #6b6f76;
-    --line: #e3e0d8; --accent: #0b5cad; --chip: #ebe8e0; --chip-on: #1b1d21; --chip-on-text: #fff;
-    --read: #9a9da3; --reader-size: 19px;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root:not([data-theme="light"]) {
-      --bg: #14181d; --surface: #1c2128; --text: #e7e5e0; --muted: #9aa0a8;
-      --line: #2b313a; --accent: #7fb2ff; --chip: #262c35; --chip-on: #e7e5e0; --chip-on-text: #14181d; --read: #6c727b;
-    }
-  }
-  :root[data-theme="dark"] {
-    --bg: #14181d; --surface: #1c2128; --text: #e7e5e0; --muted: #9aa0a8;
-    --line: #2b313a; --accent: #7fb2ff; --chip: #262c35; --chip-on: #e7e5e0; --chip-on-text: #14181d; --read: #6c727b;
+    --line: #e3e0d8; --accent: #0b5cad; --chip: #ebe8e0; --reader-size: 19px;
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { margin: 0; background: var(--bg); color: var(--text);
@@ -39,7 +29,8 @@
   .tabs { display: flex; gap: 8px; overflow-x: auto; padding: 10px 0 12px; scrollbar-width: none; }
   .tabs::-webkit-scrollbar { display: none; }
   .chip { flex: none; padding: 8px 14px; border-radius: 18px; background: var(--chip); font-size: 14px; white-space: nowrap; }
-  .chip.on { background: var(--chip-on); color: var(--chip-on-text); }
+  .chip.on { background: var(--text); color: var(--bg); }
+  .chip .n { font-size: 12px; opacity: 0.7; margin-left: 4px; }
 
   #status { padding: 10px 16px; color: var(--muted); font-size: 14px; }
   #status:empty { display: none; }
@@ -47,10 +38,23 @@
   #list li { padding: 14px 16px; border-bottom: 1px solid var(--line); }
   #list li:active { background: var(--chip); }
   .meta { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.4px; margin-bottom: 4px; }
-  .headline { font-size: 17px; font-weight: 600; line-height: 1.3; margin: 0; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 4px; background: var(--accent); margin-right: 7px; vertical-align: 1px; }
+  .badge { display: inline-block; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 9px; margin-left: 6px;
+    background: var(--chip); color: var(--muted); text-transform: none; letter-spacing: 0; }
+  .headline { font-size: 17px; font-weight: 650; line-height: 1.3; margin: 0; }
   .trail { font-size: 14px; color: var(--muted); line-height: 1.4; margin: 6px 0 0;
     display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  li.read .headline { color: var(--read); font-weight: 500; }
+  #list li.read { opacity: 0.5; }
+  #list li.read .headline { font-weight: 450; }
+  #list li.more { text-align: center; border: 0; background: none; opacity: 1; }
+
+  /* Layout options */
+  body.compact #list li { padding: 10px 16px; }
+  body.compact .headline { font-size: 15.5px; }
+  body.compact .trail, body.no-trail .trail { display: none; }
+  body.cards #list { padding: 10px 12px 40px; }
+  body.cards #list li { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; margin-bottom: 10px; }
+  body.cards #list li.more { background: none; border: 0; }
 
   .view { position: fixed; inset: 0; z-index: 10; background: var(--bg); overflow-y: auto;
     display: none; overscroll-behavior: contain; }
@@ -67,23 +71,28 @@
   article .standfirst { font-size: calc(var(--reader-size) - 1px); color: var(--muted); line-height: 1.45; margin: 0 0 12px; }
   article .byline { font-size: 13px; color: var(--muted); padding-bottom: 14px; border-bottom: 1px solid var(--line); margin-bottom: 8px; }
   .body { font-family: Georgia, "Times New Roman", serif; font-size: var(--reader-size); line-height: 1.65; }
+  body.sans .body, body.sans article h2.title { font-family: system-ui, -apple-system, Roboto, sans-serif; }
   .body p { margin: 0 0 1em; }
   .body h2, .body h3, .body h4 { font-family: system-ui, sans-serif; font-size: 1em; margin: 1.6em 0 0.5em; }
-  .body blockquote { margin: 1em 0; padding-left: 14px; border-left: 3px solid var(--line); color: var(--muted); }
+  .body blockquote { margin: 1em 0; padding-left: 14px; border-left: 3px solid var(--accent); color: var(--muted); }
   .body ul, .body ol { padding-left: 1.3em; }
   .body li { margin-bottom: 0.4em; }
+  .source { font-size: 12px; color: var(--muted); margin-top: 28px; padding-top: 12px; border-top: 1px solid var(--line); }
 
   .settings { max-width: 680px; margin: 0 auto; padding: 16px 18px 80px; }
   .settings h3 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--muted); margin: 26px 0 10px; }
+  .settings h4 { font-size: 14px; font-weight: 600; margin: 16px 0 8px; }
   .settings p.hint { font-size: 13px; color: var(--muted); margin: 6px 0 0; line-height: 1.4; }
   .grid { display: flex; flex-wrap: wrap; gap: 8px; }
-  input[type=text] { width: 100%; font: inherit; padding: 11px 12px; border-radius: 10px;
+  input[type=text] { width: 100%; font: inherit; font-size: 16px; padding: 11px 12px; border-radius: 10px;
     border: 1px solid var(--line); background: var(--surface); color: var(--text); }
   .row { display: flex; gap: 8px; }
   .row input { flex: 1; }
-  .btn { padding: 11px 16px; border-radius: 10px; background: var(--chip-on); color: var(--chip-on-text); font-weight: 600; }
+  .btn { padding: 11px 16px; border-radius: 10px; background: var(--text); color: var(--bg); font-weight: 600; }
   .btn.ghost { background: var(--chip); color: var(--text); }
   .chip .x { margin-left: 6px; opacity: 0.6; }
+  .sw { display: inline-block; width: 14px; height: 14px; border-radius: 7px; margin-right: 7px; vertical-align: -2px;
+    border: 3px solid; }
 </style>
 </head>
 <body>
@@ -134,25 +143,58 @@
       <button class="btn" id="addKwBtn">Add</button>
     </div>
     <div class="grid" id="kwGrid" style="margin-top:10px"></div>
-    <p class="hint">Keyword topics search all Guardian articles for those words. Tap one to remove it.</p>
+    <p class="hint">Keyword topics search all Guardian articles for those words. Use quotes for an exact phrase ("oil price") and AND / OR / NOT to combine (tesla AND battery). Tap one to remove it.</p>
 
-    <h3>Appearance</h3>
+    <h3>Tags</h3>
+    <div class="row">
+      <input type="text" id="tagInput" placeholder="Search tags, e.g. climate, arsenal, AI" autocomplete="off">
+      <button class="btn" id="tagSearchBtn">Find</button>
+    </div>
+    <div class="grid" id="tagResults" style="margin-top:10px"></div>
+    <div class="grid" id="tagGrid" style="margin-top:10px"></div>
+    <p class="hint">Tags are the Guardian's own subject labels, more precise than keywords. Find one, tap it to add it as a tab; tap an added tag to remove it. Each search uses one API call.</p>
+
+    <h3>Reading list</h3>
+    <h4>Read articles in the feed</h4>
+    <div class="grid" id="hideGrid"></div>
+    <h4>Keep unread articles for</h4>
+    <div class="grid" id="keepGrid"></div>
+    <p class="hint">Unread articles stay in your feed for this long, even after newer ones arrive. Read articles are kept in the "Read" tab (last 200), on this phone, so re-reading costs no API calls.</p>
+
+    <h3>Colours</h3>
+    <div class="grid" id="paletteGrid"></div>
+    <h4>Light or dark</h4>
     <div class="grid" id="themeGrid"></div>
 
+    <h3>Layout</h3>
+    <h4>Headline list</h4>
+    <div class="grid" id="layoutGrid"></div>
+    <h4>Summaries under headlines</h4>
+    <div class="grid" id="trailGrid"></div>
+    <h4>Article font</h4>
+    <div class="grid" id="fontGrid"></div>
+
     <h3>Data</h3>
+    <h4>Daily call budget</h4>
+    <div class="grid" id="budgetGrid"></div>
+    <p class="hint">The app never makes more calls than this in a day; once it's reached you still see everything already saved. Keep it at 400 unless the Guardian confirms a higher limit for your key.</p>
+    <p class="hint" id="callsLine" style="margin:16px 0 10px"></p>
     <div class="grid">
       <button class="btn ghost" id="clearCacheBtn">Clear cached articles</button>
-      <button class="btn ghost" id="clearReadBtn">Reset read marks</button>
+      <button class="btn ghost" id="clearReadBtn">Reset read marks &amp; Read tab</button>
     </div>
   </div>
 </section>
 
 <script>
-(() => {
+(async () => {
   // ---------- Config ----------
-  const API = 'https://content.guardianapis.com/search';
-  const FEED_TTL = 10 * 60 * 1000;   // re-use a topic's feed for 10 min before re-fetching
-  const PAGE_SIZE = 25;
+  const API = 'https://content.guardianapis.com/';
+  const FEED_TTL = 10 * 60 * 1000;   // re-use a topic's feed for 10 min before asking the API again
+  const PAGE_SIZE = 50;              // articles per call (the Guardian's per-page maximum)
+  const MAX_PAGES = 4;               // first load / catching up: at most this many calls per topic (200 articles)
+  const PER_TOPIC_MAX = 300;
+  const ARCHIVE_MAX = 200;
   const SECTIONS = [
     ['world','World'], ['uk-news','UK'], ['politics','Politics'], ['business','Business'],
     ['money','Money'], ['technology','Technology'], ['science','Science'], ['environment','Environment'],
@@ -163,18 +205,68 @@
   ];
   const SECTION_LABEL = Object.fromEntries(SECTIONS);
 
+  // Colour palettes: each has a light and a dark version (Midnight is dark only, true black for OLED screens)
+  const PALETTES = {
+    classic:  { name: 'Classic',
+      light: { bg:'#f6f4ef', surface:'#ffffff', text:'#1b1d21', muted:'#6b6f76', line:'#e3e0d8', accent:'#0b5cad', chip:'#ebe8e0' },
+      dark:  { bg:'#14181d', surface:'#1c2128', text:'#e7e5e0', muted:'#9aa0a8', line:'#2b313a', accent:'#7fb2ff', chip:'#262c35' } },
+    paper:    { name: 'Paper',
+      light: { bg:'#f3ead8', surface:'#fbf5e9', text:'#3a2e20', muted:'#7d6c56', line:'#e0d3bb', accent:'#a24f17', chip:'#e8dcc4' },
+      dark:  { bg:'#1d1913', surface:'#26211a', text:'#eadfcb', muted:'#a8987f', line:'#3a3226', accent:'#e09a5f', chip:'#302a21' } },
+    ocean:    { name: 'Ocean',
+      light: { bg:'#eef4f8', surface:'#ffffff', text:'#0f2433', muted:'#5c7080', line:'#d6e2ea', accent:'#0077b6', chip:'#dde9f1' },
+      dark:  { bg:'#0b1822', surface:'#11222f', text:'#e3eef5', muted:'#8ea6b6', line:'#1d3444', accent:'#4fc3f7', chip:'#18303f' } },
+    forest:   { name: 'Forest',
+      light: { bg:'#f1f4ee', surface:'#ffffff', text:'#1a2419', muted:'#62705f', line:'#dae2d5', accent:'#2e7d32', chip:'#e1e9dc' },
+      dark:  { bg:'#111813', surface:'#18211a', text:'#e2ebe0', muted:'#93a38f', line:'#26332a', accent:'#7bc67e', chip:'#213025' } },
+    rose:     { name: 'Rose',
+      light: { bg:'#faf2f3', surface:'#ffffff', text:'#2b1a1f', muted:'#7a6268', line:'#eedadf', accent:'#b4235a', chip:'#f2e1e5' },
+      dark:  { bg:'#1b1215', surface:'#24181c', text:'#f1e3e6', muted:'#a88f96', line:'#3a262c', accent:'#ff7aa8', chip:'#2f1f24' } },
+    midnight: { name: 'Midnight (OLED black)', darkOnly: true,
+      dark:  { bg:'#000000', surface:'#0d0d0d', text:'#e6e6e6', muted:'#8a8a8a', line:'#1f1f1f', accent:'#ffb74d', chip:'#1a1a1a' } }
+  };
+
   // ---------- Storage ----------
+  // Small settings live in localStorage; articles live in IndexedDB (much more room)
   const store = {
     get(k, d) { try { const v = localStorage.getItem('mn_' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
-    set(k, v) {
-      try { localStorage.setItem('mn_' + k, JSON.stringify(v)); }
-      catch { // storage full: drop cached feeds and retry once
-        Object.keys(localStorage).filter(x => x.startsWith('mn_feed_')).forEach(x => localStorage.removeItem(x));
-        try { localStorage.setItem('mn_' + k, JSON.stringify(v)); } catch {}
-      }
-    },
+    set(k, v) { try { localStorage.setItem('mn_' + k, JSON.stringify(v)); } catch {} },
     del(k) { try { localStorage.removeItem('mn_' + k); } catch {} }
   };
+  const kv = (() => {
+    let dbp;
+    const db = () => dbp || (dbp = new Promise((res, rej) => {
+      const r = indexedDB.open('mynews', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('kv');
+      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+    }));
+    const mem = {};
+    return {
+      async get(k) {
+        try { const d = await db(); return await new Promise((res, rej) => {
+          const q = d.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
+        } catch { return mem[k]; }
+      },
+      async set(k, v) {
+        try { const d = await db(); await new Promise((res, rej) => {
+          const t = d.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = res; t.onerror = () => rej(t.error); });
+        } catch { mem[k] = v; }
+      },
+      async clear(prefix) {
+        try { const d = await db(); await new Promise((res, rej) => {
+          const t = d.transaction('kv', 'readwrite'); const s = t.objectStore('kv'); const q = s.getAllKeys();
+          q.onsuccess = () => q.result.filter(k => String(k).startsWith(prefix)).forEach(k => s.delete(k));
+          t.oncomplete = res; t.onerror = () => rej(t.error); });
+        } catch { Object.keys(mem).filter(k => k.startsWith(prefix)).forEach(k => delete mem[k]); }
+      }
+    };
+  })();
+
+  // Tidy up storage from earlier versions of the app
+  try { Object.keys(localStorage).filter(x => x.startsWith('mn_feed_')).forEach(x => localStorage.removeItem(x)); } catch {}
+  let archive = (await kv.get('archive')) || [];
+  const oldArchive = store.get('archive', null);
+  if (oldArchive) { archive = oldArchive.concat(archive.filter(a => !oldArchive.some(o => o.id === a.id))); await kv.set('archive', archive); store.del('archive'); }
 
   let state = {
     key: store.get('key', ''),
@@ -184,12 +276,26 @@
     ]),
     size: store.get('size', 19),
     theme: store.get('theme', 'auto'),
+    palette: store.get('palette', 'classic'),
+    layout: store.get('layout', 'comfortable'),
+    trail: store.get('trail', true),
+    font: store.get('font', 'serif'),
+    hideRead: store.get('hideRead', true),
+    keepDays: store.get('keepDays', 3),
+    budget: store.get('budget', 400),
     read: new Set(store.get('read', [])),
-    current: store.get('current', 'all')
+    current: store.get('current', 'all'),
+    archive
   };
 
-  const topicKey = t => t.type === 'section' ? 's:' + t.id : 'q:' + t.q.toLowerCase();
-  const topicLabel = t => t.type === 'section' ? (SECTION_LABEL[t.id] || t.id) : t.q;
+  const topicKey = t => t.type === 'section' ? 's:' + t.id : t.type === 'tag' ? 't:' + t.id : 'q:' + t.q.toLowerCase();
+  const topicLabel = t => t.type === 'section' ? (SECTION_LABEL[t.id] || t.id) : t.type === 'tag' ? t.label : t.q;
+
+  // Daily API call counter (resets at local midnight)
+  const today = () => new Date().toLocaleDateString('en-CA');
+  function countCall() { const c = store.get('calls', { day: today(), n: 0 }); if (c.day !== today()) { c.day = today(); c.n = 0; } c.n++; store.set('calls', c); }
+  function callsToday() { const c = store.get('calls', { day: today(), n: 0 }); return c.day === today() ? c.n : 0; }
+  const callsLeft = () => state.budget - callsToday();
 
   // ---------- Helpers ----------
   const $ = id => document.getElementById(id);
@@ -204,6 +310,7 @@
     return new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
   }
   function setStatus(t) { $('status').textContent = t || ''; }
+  const saveRead = () => store.set('read', [...state.read].slice(-3000));
 
   // Keep only plain text structure. Links are unwrapped to plain text; images, embeds,
   // videos and "related article" asides are dropped.
@@ -219,7 +326,7 @@
         const tag = n.tagName.toUpperCase();
         if (DROP.has(tag)) continue;
         if (KEEP.has(tag)) { const c = document.createElement(tag); to.appendChild(c); walk(n, c); }
-        else walk(n, to);            // unwrap <a>, <span>, <div> etc.
+        else walk(n, to);
       }
     })(src, out);
     out.querySelectorAll('p').forEach(p => { if (!p.textContent.trim()) p.remove(); });
@@ -227,43 +334,72 @@
   }
 
   // ---------- Fetching ----------
+  const keepCutoff = () => Date.now() - state.keepDays * 86400000;
+  const prune = items => items.filter(a => Date.parse(a.date) >= keepCutoff()).slice(0, PER_TOPIC_MAX);
+
   async function fetchTopic(t, force) {
     const ck = 'feed_' + topicKey(t);
-    const cached = store.get(ck, null);
-    if (!force && cached && Date.now() - cached.at < FEED_TTL) return cached.items;
-    const p = new URLSearchParams({
-      'api-key': state.key || 'test',
-      'page-size': PAGE_SIZE, 'order-by': 'newest',
-      'show-fields': 'headline,trailText,byline,body,wordcount',
-      'type': 'article'
-    });
-    if (t.type === 'section') p.set('section', t.id); else p.set('q', t.q);
-    let res;
-    try { res = await fetch(API + '?' + p); }
-    catch (e) { if (cached) return cached.items; throw new Error('No connection'); }
-    if (!res.ok) {
-      if (cached) return cached.items;
-      if (res.status === 401 || res.status === 403) throw new Error('API key not accepted — check it in Settings');
-      if (res.status === 429) throw new Error('Daily/rate limit reached — try again later');
-      throw new Error('Guardian API error ' + res.status);
+    const cached = await kv.get(ck);
+    const old = cached ? cached.items : [];
+    if (!force && cached && Date.now() - cached.at < FEED_TTL) return prune(old);
+
+    const newestOld = old.length ? old[0].date : null;
+    const fresh = [];
+    for (let page = 1; page <= MAX_PAGES; page++) {
+      // Safety budget: never go past your daily budget; extra pages only while plenty is left
+      if (callsLeft() <= 0 || (page > 1 && callsLeft() < state.budget * 0.25)) {
+        if (page > 1) break;
+        if (old.length) return prune(old);
+        throw new Error('Daily call budget reached — showing saved articles. It resets at midnight.');
+      }
+      const p = new URLSearchParams({
+        'api-key': state.key || 'test', 'page-size': PAGE_SIZE, 'page': page, 'order-by': 'newest',
+        'show-fields': 'headline,trailText,byline,body,wordcount', 'type': 'article'
+      });
+      if (t.type === 'section') p.set('section', t.id); else if (t.type === 'tag') p.set('tag', t.id); else p.set('q', t.q);
+      // After the first load, only ask for articles from the day of the newest one we already have
+      if (newestOld) p.set('from-date', newestOld.slice(0, 10));
+      let res;
+      try { countCall(); res = await fetch(API + 'search?' + p); }
+      catch (e) { if (page > 1) break; if (old.length) return prune(old); throw new Error('No connection'); }
+      if (!res.ok) {
+        if (page > 1) break;
+        if (old.length) return prune(old);
+        if (res.status === 401 || res.status === 403) throw new Error('API key not accepted — check it in Settings');
+        if (res.status === 429) throw new Error('Daily/rate limit reached — try again later');
+        throw new Error('Guardian API error ' + res.status);
+      }
+      const r = (await res.json()).response;
+      const items = (r.results || []).map(x => ({
+        id: x.id, date: x.webPublicationDate, section: x.sectionName,
+        headline: (x.fields && x.fields.headline) || x.webTitle,
+        trail: htmlToText(x.fields && x.fields.trailText),
+        byline: (x.fields && x.fields.byline) || '',
+        words: (x.fields && +x.fields.wordcount) || 0,
+        body: (x.fields && x.fields.body) || ''
+      })).filter(a => a.body);
+      fresh.push(...items);
+      // Fetch more pages only to fill the "keep" window (first load) or close a gap since last time
+      if (r.currentPage >= r.pages || !items.length) break;
+      const oldest = items[items.length - 1].date;
+      if ((newestOld && oldest <= newestOld) || Date.parse(oldest) < keepCutoff()) break;
     }
-    const data = await res.json();
-    const items = (data.response.results || []).map(r => ({
-      id: r.id, date: r.webPublicationDate, section: r.sectionName,
-      headline: (r.fields && r.fields.headline) || r.webTitle,
-      trail: htmlToText(r.fields && r.fields.trailText),
-      byline: (r.fields && r.fields.byline) || '',
-      words: (r.fields && +r.fields.wordcount) || 0,
-      body: (r.fields && r.fields.body) || ''
-    })).filter(a => a.body);
-    store.set(ck, { at: Date.now(), items });
-    return items;
+    const byId = new Map();
+    [...fresh, ...old].forEach(a => { if (!byId.has(a.id)) byId.set(a.id, a); });
+    const merged = prune([...byId.values()].sort((a, b) => b.date.localeCompare(a.date)));
+    await kv.set(ck, { at: Date.now(), items: merged });
+    return merged;
   }
 
   let shown = [];
   let loadToken = 0;
   async function load(force) {
     const token = ++loadToken;
+    if (state.current === 'read') {
+      shown = state.archive; render();
+      setStatus(shown.length ? '' : 'Articles you open will be kept here (no API calls needed)');
+      return;
+    }
     const topics = state.current === 'all' ? state.topics : state.topics.filter(t => topicKey(t) === state.current);
     if (!topics.length) { $('list').innerHTML = ''; setStatus('No topics yet — add some in Settings ⚙'); return; }
     setStatus('Loading…');
@@ -273,18 +409,22 @@
     results.forEach(r => { if (r.status === 'fulfilled') r.value.forEach(a => { if (!seen.has(a.id)) { seen.add(a.id); items.push(a); } }); });
     items.sort((a, b) => b.date.localeCompare(a.date));
     const err = results.find(r => r.status === 'rejected');
-    shown = items;
+    const unread = items.filter(a => !state.read.has(a.id));
+    shown = state.hideRead ? unread : items;
     render();
-    setStatus(err ? err.reason.message : (items.length ? '' : 'No articles found'));
+    setStatus(err ? err.reason.message : !items.length ? 'No articles found'
+      : !unread.length ? "You're all caught up ✓ — new articles appear as they're published"
+      : unread.length + ' unread');
   }
 
   // ---------- Rendering ----------
   function renderTabs() {
     const tabs = $('tabs'); tabs.innerHTML = '';
-    const all = [{ k: 'all', label: 'All' }, ...state.topics.map(t => ({ k: topicKey(t), label: topicLabel(t) }))];
+    const all = [{ k: 'all', label: 'All' }, ...state.topics.map(t => ({ k: topicKey(t), label: topicLabel(t) })), { k: 'read', label: 'Read', n: state.archive.length }];
     if (!all.some(x => x.k === state.current)) state.current = 'all';
     all.forEach(x => {
       const b = el('button', 'chip' + (x.k === state.current ? ' on' : ''), x.label);
+      if (x.n) b.appendChild(el('span', 'n', x.n));
       b.onclick = () => { state.current = x.k; store.set('current', x.k); renderTabs(); window.scrollTo(0, 0); load(false); };
       tabs.appendChild(b);
     });
@@ -293,14 +433,28 @@
 
   function render() {
     const list = $('list'); list.innerHTML = '';
+    const inRead = state.current === 'read';
     shown.forEach(a => {
-      const li = el('li', state.read.has(a.id) ? 'read' : '');
-      li.appendChild(el('div', 'meta', a.section + ' · ' + ago(a.date) + (a.words ? ' · ' + Math.max(1, Math.round(a.words / 230)) + ' min' : '')));
+      const isRead = !inRead && state.read.has(a.id);
+      const li = el('li', isRead ? 'read' : '');
+      const meta = el('div', 'meta');
+      if (!inRead && !isRead) meta.appendChild(el('span', 'dot'));
+      meta.appendChild(document.createTextNode(a.section + ' · ' + (inRead && a.readAt ? 'read ' + ago(a.readAt) : ago(a.date)) +
+        (a.words ? ' · ' + Math.max(1, Math.round(a.words / 230)) + ' min' : '')));
+      if (isRead) meta.appendChild(el('span', 'badge', '✓ Read'));
+      li.appendChild(meta);
       li.appendChild(el('p', 'headline', a.headline));
       if (a.trail) li.appendChild(el('p', 'trail', a.trail));
       li.onclick = () => openArticle(a, li);
       list.appendChild(li);
     });
+    const unreadShown = shown.filter(a => !state.read.has(a.id));
+    if (!inRead && unreadShown.length) {
+      const li = el('li', 'more');
+      const b = el('button', 'btn ghost', 'Mark all ' + unreadShown.length + ' as read');
+      b.onclick = e => { e.stopPropagation(); unreadShown.forEach(a => state.read.add(a.id)); saveRead(); window.scrollTo(0, 0); load(false); };
+      li.appendChild(b); list.appendChild(li);
+    }
   }
 
   function openArticle(a, li) {
@@ -312,8 +466,13 @@
     art.appendChild(el('div', 'byline', [a.byline, when].filter(Boolean).join(' · ')));
     const body = cleanBody(a.body); body.className = 'body';
     art.appendChild(body);
-    state.read.add(a.id); store.set('read', [...state.read].slice(-1500));
-    if (li) li.classList.add('read');
+    art.appendChild(el('div', 'source', 'Source: The Guardian'));
+    state.read.add(a.id); saveRead();
+    if (!state.archive.some(x => x.id === a.id)) {
+      state.archive.unshift(Object.assign({}, a, { readAt: new Date().toISOString() }));
+      state.archive = state.archive.slice(0, ARCHIVE_MAX); kv.set('archive', state.archive);
+    }
+    if (li && state.current !== 'read') { li.classList.add('read'); }
     openView('reader');
     $('reader').scrollTop = 0;
   }
@@ -323,26 +482,46 @@
     document.querySelectorAll('.view.open').forEach(v => v.classList.remove('open'));
     $(id).classList.add('open');
     document.body.style.overflow = 'hidden';
-    history.pushState({ view: id }, '');
+    try { history.pushState({ view: id }, ''); } catch {}
   }
   function closeViews() {
     document.querySelectorAll('.view.open').forEach(v => v.classList.remove('open'));
     document.body.style.overflow = '';
   }
-  window.addEventListener('popstate', () => closeViews());
+  window.addEventListener('popstate', () => { closeViews(); renderTabs(); load(false); });
   document.querySelectorAll('[data-back]').forEach(b => b.onclick = () => history.back());
 
-  // ---------- Text size & theme ----------
+  // ---------- Look ----------
+  const darkMQ = window.matchMedia('(prefers-color-scheme: dark)');
   function applyLook() {
-    document.documentElement.style.setProperty('--reader-size', state.size + 'px');
-    if (state.theme === 'auto') document.documentElement.removeAttribute('data-theme');
-    else document.documentElement.setAttribute('data-theme', state.theme);
+    const pal = PALETTES[state.palette] || PALETTES.classic;
+    const mode = pal.darkOnly ? 'dark' : state.theme === 'auto' ? (darkMQ.matches ? 'dark' : 'light') : state.theme;
+    const c = pal[mode] || pal.dark;
+    const root = document.documentElement.style;
+    Object.entries(c).forEach(([k, v]) => root.setProperty('--' + k, v));
+    root.setProperty('--reader-size', state.size + 'px');
+    root.colorScheme = mode;
+    document.querySelector('meta[name=theme-color]').setAttribute('content', c.bg);
+    document.body.classList.toggle('compact', state.layout === 'compact');
+    document.body.classList.toggle('cards', state.layout === 'cards');
+    document.body.classList.toggle('no-trail', !state.trail);
+    document.body.classList.toggle('sans', state.font === 'sans');
   }
+  if (darkMQ.addEventListener) darkMQ.addEventListener('change', applyLook);
   $('smallerBtn').onclick = () => { state.size = Math.max(14, state.size - 1); store.set('size', state.size); applyLook(); };
   $('biggerBtn').onclick = () => { state.size = Math.min(28, state.size + 1); store.set('size', state.size); applyLook(); };
 
   // ---------- Settings ----------
   function saveTopics() { store.set('topics', state.topics); renderTabs(); renderSettings(); }
+  // A row of mutually exclusive choice chips bound to one setting
+  function choices(gridId, key, opts, after) {
+    const g = $(gridId); g.innerHTML = '';
+    opts.forEach(([v, label]) => {
+      const b = el('button', 'chip' + (state[key] === v ? ' on' : ''), label);
+      b.onclick = () => { state[key] = v; store.set(key, v); applyLook(); renderSettings(); if (after) after(); };
+      g.appendChild(b);
+    });
+  }
   function renderSettings() {
     $('keyInput').value = state.key;
     const sg = $('sectionGrid'); sg.innerHTML = '';
@@ -362,12 +541,35 @@
       b.onclick = () => { state.topics = state.topics.filter(x => x !== t); saveTopics(); };
       kg.appendChild(b);
     });
-    const tg = $('themeGrid'); tg.innerHTML = '';
-    [['auto', 'Match phone'], ['light', 'Light'], ['dark', 'Dark']].forEach(([v, label]) => {
-      const b = el('button', 'chip' + (state.theme === v ? ' on' : ''), label);
-      b.onclick = () => { state.theme = v; store.set('theme', v); applyLook(); renderSettings(); };
-      tg.appendChild(b);
+    const ag = $('tagGrid'); ag.innerHTML = '';
+    state.topics.filter(t => t.type === 'tag').forEach(t => {
+      const b = el('button', 'chip on', t.label); b.appendChild(el('span', 'x', '✕'));
+      b.onclick = () => { state.topics = state.topics.filter(x => x !== t); saveTopics(); };
+      ag.appendChild(b);
     });
+
+    choices('hideGrid', 'hideRead', [[true, 'Hide them'], [false, 'Show them, marked ✓ Read']]);
+    choices('keepGrid', 'keepDays', [[1, '1 day'], [3, '3 days'], [7, '7 days'], [14, '14 days']]);
+
+    const pg = $('paletteGrid'); pg.innerHTML = '';
+    Object.entries(PALETTES).forEach(([id, p]) => {
+      const c = p.light || p.dark;
+      const b = el('button', 'chip' + (state.palette === id ? ' on' : ''));
+      const sw = el('span', 'sw'); sw.style.background = c.bg; sw.style.borderColor = c.accent;
+      b.appendChild(sw); b.appendChild(document.createTextNode(p.name));
+      b.onclick = () => { state.palette = id; store.set('palette', id); applyLook(); renderSettings(); };
+      pg.appendChild(b);
+    });
+    if (PALETTES[state.palette] && PALETTES[state.palette].darkOnly) {
+      $('themeGrid').innerHTML = ''; $('themeGrid').appendChild(el('p', 'hint', 'Midnight is always dark.'));
+    } else choices('themeGrid', 'theme', [['auto', 'Match phone'], ['light', 'Light'], ['dark', 'Dark']]);
+
+    choices('layoutGrid', 'layout', [['comfortable', 'Comfortable'], ['compact', 'Compact'], ['cards', 'Cards']]);
+    choices('trailGrid', 'trail', [[true, 'Show'], [false, 'Hide']]);
+    choices('fontGrid', 'font', [['serif', 'Serif (newspaper)'], ['sans', 'Sans (modern)']]);
+
+    choices('budgetGrid', 'budget', [[200, '200'], [400, '400'], [1000, '1,000'], [4000, '4,000']]);
+    $('callsLine').textContent = 'API calls today: ' + callsToday() + ' of ' + state.budget;
   }
   $('saveKeyBtn').onclick = () => {
     state.key = $('keyInput').value.trim(); store.set('key', state.key);
@@ -378,17 +580,36 @@
     if (!state.topics.some(t => t.type === 'search' && t.q.toLowerCase() === q.toLowerCase())) state.topics.push({ type: 'search', q });
     $('kwInput').value = ''; saveTopics();
   }
+  async function searchTags() {
+    const q = $('tagInput').value.trim(); const box = $('tagResults'); if (!q) return;
+    box.textContent = 'Searching…';
+    try {
+      countCall();
+      const r = await fetch(API + 'tags?' + new URLSearchParams({ q, 'page-size': 20, 'api-key': state.key || 'test' }));
+      if (!r.ok) throw new Error('error ' + r.status);
+      const list = (await r.json()).response.results || [];
+      box.innerHTML = '';
+      if (!list.length) { box.textContent = 'No tags found'; return; }
+      list.filter(t => ['keyword', 'series', 'contributor', 'blog'].includes(t.type)).forEach(t => {
+        const extra = t.type === 'keyword' ? (t.sectionName || '') : t.type;
+        const b = el('button', 'chip', t.webTitle + (extra ? ' · ' + extra : ''));
+        b.onclick = () => {
+          if (!state.topics.some(x => x.type === 'tag' && x.id === t.id)) state.topics.push({ type: 'tag', id: t.id, label: t.webTitle });
+          box.innerHTML = ''; $('tagInput').value = ''; saveTopics();
+        };
+        box.appendChild(b);
+      });
+    } catch (e) { box.textContent = 'Tag search failed (' + e.message + ')'; }
+  }
+  $('tagSearchBtn').onclick = searchTags;
+  $('tagInput').addEventListener('keydown', e => { if (e.key === 'Enter') searchTags(); });
   $('addKwBtn').onclick = addKeyword;
   $('kwInput').addEventListener('keydown', e => { if (e.key === 'Enter') addKeyword(); });
-  $('clearCacheBtn').onclick = () => { Object.keys(localStorage).filter(x => x.startsWith('mn_feed_')).forEach(x => localStorage.removeItem(x)); $('clearCacheBtn').textContent = 'Cleared ✓'; };
-  $('clearReadBtn').onclick = () => { state.read.clear(); store.set('read', []); render(); $('clearReadBtn').textContent = 'Reset ✓'; };
+  $('clearCacheBtn').onclick = async () => { await kv.clear('feed_'); $('clearCacheBtn').textContent = 'Cleared ✓'; };
+  $('clearReadBtn').onclick = () => { state.read.clear(); saveRead(); state.archive = []; kv.set('archive', []); renderTabs(); $('clearReadBtn').textContent = 'Reset ✓'; };
 
   $('settingsBtn').onclick = () => { renderSettings(); openView('settings'); };
   $('refreshBtn').onclick = () => load(true);
-
-  // Re-load when leaving settings (topics may have changed)
-  window.addEventListener('popstate', () => load(false));
-  // Refresh when the app is brought back to the foreground after a while
   document.addEventListener('visibilitychange', () => { if (!document.hidden) load(false); });
 
   // ---------- Start ----------
