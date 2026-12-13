@@ -79,9 +79,30 @@
   .body li { margin-bottom: 0.4em; }
   .speaking { background: color-mix(in srgb, var(--accent) 20%, transparent); border-radius: 6px;
     box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 20%, transparent); }
-  .player { position: sticky; bottom: 0; display: none; align-items: center; gap: 6px; z-index: 3;
+  .player { position: fixed; left: 0; right: 0; bottom: 0; display: none; align-items: center; gap: 6px; z-index: 30;
     padding: 10px 12px calc(env(safe-area-inset-bottom) + 10px); background: var(--surface); border-top: 1px solid var(--line); }
   .player.on { display: flex; }
+  #nextBtn { display: none; }
+  .player.brief #nextBtn { display: block; }
+  body.has-player #list { padding-bottom: 110px; }
+  body.has-player article { padding-bottom: 140px; }
+  #list li.speaking { box-shadow: inset 4px 0 0 var(--accent); }
+  #trend { display: flex; gap: 8px; overflow-x: auto; padding: 10px 16px 2px; scrollbar-width: none; }
+  #trend:empty { display: none; }
+  #trend::-webkit-scrollbar { display: none; }
+  .hot { flex: none; max-width: 78vw; text-align: left; padding: 9px 12px; border-radius: 12px; font-size: 13px; line-height: 1.3;
+    background: color-mix(in srgb, #ff5a1f 14%, var(--bg)); border: 1px solid color-mix(in srgb, #ff5a1f 40%, var(--bg)); }
+  .hot b { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: 0.4px; color: color-mix(in srgb, #ff5a1f 75%, var(--text)); margin-bottom: 2px; }
+  .hot span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  #topicBar { display: none; align-items: center; gap: 8px; padding: 10px 16px; font-size: 14px; font-weight: 600;
+    background: color-mix(in srgb, #ff5a1f 12%, var(--bg)); border-bottom: 1px solid var(--line); }
+  #topicBar.on { display: flex; }
+  #topicBar span { flex: 1; }
+  .more-src { display: inline-block; margin-top: 8px; font-size: 12.5px; color: var(--accent); font-weight: 600; padding: 4px 0; }
+  .sub { margin: 8px 0 0; padding: 0; list-style: none; border-left: 2px solid var(--line); }
+  #list .sub li { padding: 8px 0 8px 12px; border: 0; font-size: 14px; background: none; }
+  #list .sub li .meta { margin-bottom: 2px; }
+  .badge.saved { background: color-mix(in srgb, #f5b400 25%, var(--bg)); color: var(--text); }
   .player .pbtn { width: 46px; height: 46px; border-radius: 23px; background: var(--accent); color: var(--bg); font-size: 18px; flex: none; }
   .player .pbtn.ghost { background: var(--chip); color: var(--text); }
   .player .pinfo { flex: 1; font-size: 13px; color: var(--muted); }
@@ -103,6 +124,14 @@
   .lead.tall { max-height: 460px; }
   #list li.read .thumb { filter: grayscale(0.6); }
   .lead { display: block; width: 100%; max-height: 300px; object-fit: cover; border-radius: 10px; margin: 4px 0 14px; background: var(--chip); }
+  .banner { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 12px; margin: 4px 0 14px;
+    font-size: 14px; line-height: 1.4; border: 1px solid; }
+  .banner .ic { font-size: 18px; line-height: 1.2; }
+  .banner b { display: block; margin-bottom: 2px; }
+  .banner small { display: block; color: var(--muted); margin-top: 4px; font-size: 12px; }
+  .banner.partial { background: color-mix(in srgb, #e0a100 16%, var(--bg)); border-color: color-mix(in srgb, #e0a100 55%, var(--bg)); }
+  .banner.maybe { background: var(--chip); border-color: var(--line); }
+  .badge.paid { background: color-mix(in srgb, #e0a100 25%, var(--bg)); color: var(--text); }
   .note { font-size: 13px; color: var(--muted); background: var(--chip); padding: 10px 12px; border-radius: 10px; margin: 0 0 14px; }
   .source { font-size: 12px; color: var(--muted); margin-top: 28px; padding-top: 12px; border-top: 1px solid var(--line); }
 
@@ -127,12 +156,16 @@
 <header>
   <div class="bar">
     <h1>My News</h1>
+    <button class="icon-btn" id="briefBtn" aria-label="Listen to a briefing">🎧</button>
+    <button class="icon-btn" id="dlBtn" aria-label="Download for offline">⬇</button>
     <button class="icon-btn" id="refreshBtn" aria-label="Refresh">⟳</button>
     <button class="icon-btn" id="settingsBtn" aria-label="Settings">⚙</button>
   </div>
   <nav class="tabs" id="tabs"></nav>
 </header>
 
+<div id="topicBar"></div>
+<div id="trend"></div>
 <div id="status"></div>
 <ul id="list"></ul>
 
@@ -141,17 +174,12 @@
   <div class="view-bar">
     <button class="icon-btn" data-back aria-label="Back">←</button>
     <span class="spacer"></span>
+    <button class="icon-btn" id="saveBtn" aria-label="Save for later">☆</button>
     <button class="icon-btn" id="listenBtn" aria-label="Listen">🔊</button>
     <button class="icon-btn" id="smallerBtn" aria-label="Smaller text" style="font-size:15px">A−</button>
     <button class="icon-btn" id="biggerBtn" aria-label="Larger text" style="font-size:19px">A+</button>
   </div>
   <article id="articleEl"></article>
-  <div class="player" id="player">
-    <button class="pbtn" id="playBtn" aria-label="Play or pause">⏸</button>
-    <button class="pbtn ghost" id="stopBtn" aria-label="Stop">■</button>
-    <span class="pinfo" id="pinfo"></span>
-    <button class="speed" id="speedBtn">1×</button>
-  </div>
 </section>
 
 <!-- Settings -->
@@ -224,9 +252,27 @@
     <p class="hint" id="rssStatus">The app finds the site's news feed automatically. Each source becomes a tab and is included in "All".</p>
     <div class="grid" id="rssGrid" style="margin-top:10px"></div>
 
+    <h3>Mute words</h3>
+    <div class="row">
+      <input type="text" id="muteInput" placeholder="e.g. Kardashian, cricket, celebryci" autocomplete="off">
+      <button class="btn" id="addMuteBtn">Add</button>
+    </div>
+    <div class="grid" id="muteGrid" style="margin-top:10px"></div>
+    <p class="hint">Articles whose headline or summary contains these words are hidden everywhere except Saved and Read. Matches word beginnings, so "football" also hides "footballer". Tap a word to remove it.</p>
+
+    <h3>Same story &amp; trending</h3>
+    <h4>Group the same story from different sources</h4>
+    <div class="grid" id="groupGrid"></div>
+    <h4>🔥 Trending strip on "All"</h4>
+    <div class="grid" id="trendGrid"></div>
+    <p class="hint">A story is trending when several sources cover it in the last 12 hours. Works best with a few RSS or Polish sources added alongside the Guardian.</p>
+
     <h3>Reading list</h3>
     <h4>Read articles in the feed</h4>
     <div class="grid" id="hideGrid"></div>
+    <h4>Paywalled articles</h4>
+    <div class="grid" id="paidGrid"></div>
+    <p class="hint">🔒 Paid = checked and confirmed. 🔒 Likely paid = premium link, or that source was paywalled at least half the time recently.</p>
     <h4>Keep unread articles for</h4>
     <div class="grid" id="keepGrid"></div>
     <p class="hint">Unread articles stay in your feed for this long, even after newer ones arrive. Read articles are kept in the "Read" tab (last 200), on this phone, so re-reading costs no API calls.</p>
@@ -260,6 +306,41 @@
     <div class="grid" id="voicePlGrid"></div>
     <p class="hint">Voices come from your phone. For more or better ones: Android Settings → General management → Text-to-speech, then pick Samsung or Google as the engine and download voices there. Tap a paragraph while listening to jump to it.</p>
 
+    <h3>Briefing 🎧</h3>
+    <h4>What the briefing reads</h4>
+    <div class="grid" id="briefModeGrid"></div>
+    <h4>How many stories</h4>
+    <div class="grid" id="briefMaxGrid"></div>
+    <p class="hint">Tap 🎧 at the top to listen to the unread stories in the current tab, one after another. ⏭ skips to the next story.</p>
+
+    <h3>Offline</h3>
+    <div class="grid"><button class="btn" id="dlBtn2">⬇ Download everything now</button></div>
+    <p class="hint" id="dlInfo">Downloads the full text and pictures of all unread articles so they're ready without signal. Same as ⬇ at the top.</p>
+    <h4>Background refresh</h4>
+    <div class="grid" id="bgGrid"></div>
+    <p class="hint" id="bgStatus"></p>
+
+    <h3>Notifications</h3>
+    <p class="hint" id="notifStatus">Uses your Worker (it needs the notification setup from the chat).</p>
+    <div class="grid" style="margin-top:8px">
+      <button class="btn" id="notifOnBtn">Turn on</button>
+      <button class="btn ghost" id="notifTestBtn">Send a test</button>
+      <button class="btn ghost" id="notifOffBtn">Turn off</button>
+    </div>
+    <h4>Alert me about</h4>
+    <div class="row">
+      <input type="text" id="nkwInput" placeholder="e.g. Arsenal, interest rates, inflacja" autocomplete="off">
+      <button class="btn" id="addNkwBtn">Add</button>
+    </div>
+    <div class="grid" id="nkwGrid" style="margin-top:10px"></div>
+    <h4>Hot stories</h4>
+    <div class="grid" id="nhotGrid"></div>
+    <h4>Morning briefing</h4>
+    <div class="grid" id="nbriefGrid"></div>
+    <h4>Quiet hours</h4>
+    <div class="grid" id="nquietGrid"></div>
+    <p class="hint">Your Worker checks the Guardian and your RSS sources every 30 minutes, about 48 Guardian calls a day on its own allowance count. Alerts during quiet hours are held and sent together afterwards.</p>
+
     <h3>Data</h3>
     <h4>Daily call budget</h4>
     <div class="grid" id="budgetGrid"></div>
@@ -271,6 +352,14 @@
     </div>
   </div>
 </section>
+
+<div class="player" id="player">
+  <button class="pbtn" id="playBtn" aria-label="Play or pause">⏸</button>
+  <button class="pbtn ghost" id="nextBtn" aria-label="Next">⏭</button>
+  <button class="pbtn ghost" id="stopBtn" aria-label="Stop">■</button>
+  <span class="pinfo" id="pinfo"></span>
+  <button class="speed" id="speedBtn">1×</button>
+</div>
 
 <script>
 (async () => {
@@ -389,6 +478,19 @@
     pics: store.get('pics', 'both'),
     wkey: store.get('wkey', ''),
     worker: store.get('worker', ''),
+    hidePaid: store.get('hidePaid', false),
+    group: store.get('group', true),
+    trending: store.get('trending', true),
+    mutes: store.get('mutes', []),
+    briefMode: store.get('briefMode', 'full'),
+    briefMax: store.get('briefMax', 15),
+    bg: store.get('bg', true),
+    notifOn: store.get('notifOn', false),
+    nkw: store.get('nkw', []),
+    nhot: store.get('nhot', 4),
+    nbrief: store.get('nbrief', ''),
+    nquiet: store.get('nquiet', '23-7'),
+    saved: (await kv.get('saved')) || [],
     workerKey: store.get('workerKey', ''),
     imgPos: store.get('imgPos', 'right'),
     imgSize: store.get('imgSize', 'm'),
@@ -527,6 +629,17 @@
     return merged;
   }
 
+  function mapGuardian(x) {
+    return {
+      id: x.id, date: x.webPublicationDate, section: x.sectionName,
+      headline: (x.fields && x.fields.headline) || x.webTitle,
+      trail: htmlToText(x.fields && x.fields.trailText),
+      byline: (x.fields && x.fields.byline) || '',
+      words: (x.fields && +x.fields.wordcount) || 0,
+      body: (x.fields && x.fields.body) || '',
+      thumb: guardianImage(x), lang: 'en'
+    };
+  }
   // The Guardian can deliver the main picture in three places; try each
   function guardianImage(x) {
     const els = (x.elements || []).filter(e => e.type === 'image' && (e.assets || []).length);
@@ -585,7 +698,8 @@
       }
       if (!img) { const m = /<img[^>]+src=["']([^"']+)/i.exec(content || desc); if (m) img = m[1]; }
       const d = Date.parse(tagText(n, 'pubDate') || tagText(n, 'dc:date') || tagText(n, 'published') || tagText(n, 'updated'));
-      return { title: htmlToText(tagText(n, 'title')), link, desc, content, img, date: isNaN(d) ? new Date().toISOString() : new Date(d).toISOString() };
+      const premium = [...n.getElementsByTagName('category')].some(c => /premium|plus|subskrypc|subscriber/i.test(c.textContent));
+      return { title: htmlToText(tagText(n, 'title')), link, desc, content, img, premium, date: isNaN(d) ? new Date().toISOString() : new Date(d).toISOString() };
     }).filter(x => x.link && x.title);
     return { title: tagText(chan, 'title'), lang, items };
   }
@@ -619,7 +733,8 @@
       const fullInFeed = htmlToText(x.content).length > 1500;    // some feeds include the whole article
       return { id, date: x.date, section: t.label, headline: x.title, trail: htmlToText(x.desc).slice(0, 300),
         byline: '', words: fullInFeed ? htmlToText(x.content).split(/\s+/).length : 0,
-        body: fullInFeed ? x.content : '', needsText: !fullInFeed, url: x.link, thumb: x.img, lang, credit: t.label };
+        body: fullInFeed ? x.content : '', needsText: !fullInFeed, url: x.link, thumb: x.img, lang, credit: t.label,
+        premiumLink: PREMIUM_URL.test(x.link) || x.premium };
     });
     return mergeSave(ck, fresh, old);
   }
@@ -640,11 +755,73 @@
     });
     return best ? best.innerHTML : '';
   }
+  // ---------- Paywall detection ----------
+  // Looks for several kinds of evidence and returns 'partial' (sure), 'maybe' (some signs) or 'full'
+  const PAYWALL_PHRASES = [
+    /subscribe (now )?to (continue|keep) reading/i, /to continue reading/i, /this (article|story|content) is (only )?(available|for) (to )?(subscribers|members)/i,
+    /already a subscriber\??/i, /become a (subscriber|member) to read/i, /unlock (this|full) (article|story)/i, /register (for free )?to (continue|read)/i,
+    /pozostało \d+\s?% (artykułu|tekstu)/i, /aby (czytać|przeczytać) (dalej|całość|cały)/i, /(artykuł|treść|tekst) (jest )?dostępn[ya] (tylko |wyłącznie )?dla (subskrybent|prenumerator|abonent)/i,
+    /tylko dla (subskrybentów|prenumeratorów|abonentów)/i, /kup (dostęp|subskrypcję|prenumeratę)/i, /zaloguj się,? aby (czytać|przeczytać)/i, /czytaj (dalej|więcej) (w|z) (subskrypcji|premium)/i,
+    /treść premium/i, /materiał premium/i
+  ];
+  const PREMIUM_URL = /\/premium\/|\/plus\/|\bpremium\.|\/subskrypcja|\/abonament|[?&]premium/i;
+  function paywallCheck(doc, text) {
+    let strong = [], weak = [], expected = 0;
+    // 1. Publisher's own label (Google's paid-content markup, used by most news sites)
+    doc.querySelectorAll('script[type="application/ld+json"]').forEach(sc => {
+      try {
+        (function walk(o) {
+          if (!o || typeof o !== 'object') return;
+          if (Array.isArray(o)) return o.forEach(walk);
+          if ('isAccessibleForFree' in o && /^false$/i.test(String(o.isAccessibleForFree))) strong.push('the page is marked as paid content');
+          if (o.wordCount && +o.wordCount > expected) expected = +o.wordCount;
+          Object.values(o).forEach(walk);
+        })(JSON.parse(sc.textContent));
+      } catch {}
+    });
+    const tier = doc.querySelector('meta[property="article:content_tier"], meta[name="article:content_tier"]');
+    if (tier && /locked|metered|premium|paid/i.test(tier.getAttribute('content') || '')) strong.push('the page is marked as ' + tier.getAttribute('content'));
+    // 2. Typical "subscribe to continue" wording at the end of the text, or anywhere on the page
+    const tail = text.slice(-600);
+    const pageText = (doc.body ? doc.body.textContent : '').replace(/\s+/g, ' ');
+    if (PAYWALL_PHRASES.some(r => r.test(tail))) strong.push('the text ends with a subscription message');
+    else if (PAYWALL_PHRASES.some(r => r.test(pageText))) weak.push('the page asks you to subscribe');
+    // 3. The publisher says the article is much longer than what we got
+    const words = text.split(/\s+/).filter(Boolean).length;
+    if (expected > 150 && words < expected * 0.6) strong.push('only about ' + words + ' of ~' + expected + ' words are available');
+    // 4. Paywall boxes on the page
+    if (doc.querySelector('[class*="paywall" i], [id*="paywall" i], [class*="regwall" i], [class*="premium-content" i], [class*="subscriber-only" i], [data-paywall], .tp-container-inner, [class*="piano" i]'))
+      weak.push('the page contains a subscription box');
+    // 5. Very short, or stops mid-sentence
+    if (text.length < 900) weak.push('the text is very short');
+    if (!/[.!?…"”»)]\s*$/.test(text.trim())) weak.push('the text stops mid-sentence');
+    const level = strong.length ? 'partial' : weak.length >= 2 ? 'maybe' : 'full';
+    return { level, reasons: [...new Set(strong.length ? strong : weak)], words, expected };
+  }
+  // Remember how often each source turns out to be paywalled
+  function notePaywall(source, level) {
+    const st = store.get('pwstats', {}); const arr = (st[source] || []).concat(level === 'partial' ? 1 : 0).slice(-10);
+    st[source] = arr; store.set('pwstats', st);
+  }
+  function sourceOftenPaid(source) {
+    const arr = store.get('pwstats', {})[source] || [];
+    return arr.length >= 3 && arr.reduce((x, y) => x + y, 0) / arr.length >= 0.5;
+  }
+  // What we know before opening: 'partial' (checked), 'likely' (premium link or source usually paywalled), or ''
+  function paidHint(a) {
+    if (a.paywall && a.paywall.level === 'partial') return 'partial';
+    if (a.paywall) return '';
+    if (a.url && (a.premiumLink || PREMIUM_URL.test(a.url))) return 'likely';
+    if (a.needsText && sourceOftenPaid(a.credit || a.section)) return 'likely';
+    return '';
+  }
+
   // Download the page and keep just the article text
   async function getFullText(a) {
     const html = await viaWorker(a.url, 20000);
     const doc = new DOMParser().parseFromString(html, 'text/html');
     const base = doc.createElement('base'); base.href = a.url; doc.head.prepend(base);
+    const pre = new DOMParser().parseFromString(html, 'text/html');   // untouched copy for paywall checks
     const og = doc.querySelector('meta[property="og:image"]');
     if (!a.thumb && og) a.thumb = og.getAttribute('content') || '';
     let body = '';
@@ -652,7 +829,9 @@
     if (!body) body = simpleExtract(new DOMParser().parseFromString(html, 'text/html'));
     const text = htmlToText(body);
     if (text.length < 200) throw new Error('Could not find the article text on the page');
-    a.body = body; a.needsText = false; a.words = text.split(/\s+/).length; a.partial = text.length < 900;
+    a.body = body; a.needsText = false; a.words = text.split(/\s+/).length;
+    a.paywall = paywallCheck(pre, text); delete a.partial;
+    notePaywall(a.credit || a.section, a.paywall.level);
     // save back into the topic's cache so it's there offline next time
     for (const t of state.topics.filter(isRss)) {
       const ck = 'feed_' + topicKey(t); const c = await kv.get(ck);
@@ -695,15 +874,7 @@
         throw new Error('Guardian API error ' + res.status);
       }
       const r = (await res.json()).response;
-      const items = (r.results || []).map(x => ({
-        id: x.id, date: x.webPublicationDate, section: x.sectionName,
-        headline: (x.fields && x.fields.headline) || x.webTitle,
-        trail: htmlToText(x.fields && x.fields.trailText),
-        byline: (x.fields && x.fields.byline) || '',
-        words: (x.fields && +x.fields.wordcount) || 0,
-        body: (x.fields && x.fields.body) || '',
-        thumb: guardianImage(x), lang: 'en'
-      })).filter(a => a.body);
+      const items = (r.results || []).map(mapGuardian).filter(a => a.body);
       fresh.push(...items);
       // Fetch more pages only to fill the "keep" window (first load) or close a gap since last time
       if (r.currentPage >= r.pages || !items.length) break;
@@ -713,13 +884,81 @@
     return mergeSave(ck, fresh, old);
   }
 
-  let shown = [];
+  // ---------- Same story, trending, mute words ----------
+  const norm = t => String(t || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/ł/g, 'l');
+  const STOP = new Set(('the and for with from that this have has had was were are been being into over after before about says said say will would could should can may might not but its his her their they them you your our out who what when where why how than then there here new more most first last year years day days week just live latest news update updates video watch amid also off all any one two three now still back top big people world time make makes made get gets take takes set sets call calls plan plans report reports warns warning told tells know want like man woman women men says how uk us via '
+    + 'oraz ale jak jest sa nie sie dla przez przy od do na po za to ten ta te tego tej tez juz czy co ze ktory ktora ktore ktorych jego jej ich tak moze bedzie byl byla bylo byly zostal zostala mozna mowi powiedzial nowy nowe nowa roku lat dzien dni dzis dzisiaj teraz wiecej polska polski polsce polskie polskich kraju wszystko tylko bardzo gdy kiedy gdzie dlaczego ws wedlug podczas wobec pod nad bez miedzy ponad sprawie').split(' '));
+  const kwCache = new Map();
+  function keywords(a) {
+    if (kwCache.has(a.id)) return kwCache.get(a.id);
+    const out = new Set();
+    (String(a.headline || '') + ' ' + String(a.trail || '').slice(0, 160)).split(/[^\p{L}\p{N}]+/u).forEach(w => {
+      const n = norm(w);
+      if (n.length < 3 || STOP.has(n) || /^\d{1,3}$/.test(n)) return;
+      out.add(n.slice(0, 6));              // crude stem: helps plurals and Polish word endings
+    });
+    kwCache.set(a.id, out); return out;
+  }
+  const srcOf = a => a.id.startsWith('wna:') ? String(a.section).split(' · ')[0] : a.id.startsWith('rss:') ? (a.credit || a.section) : 'The Guardian';
+  // Union same-story articles: published within 36h and sharing enough keywords
+  function groupItems(items) {
+    const list = items.slice(0, 700), n = list.length, parent = list.map((_, i) => i);
+    const find = i => parent[i] === i ? i : (parent[i] = find(parent[i]));
+    const ks = list.map(keywords), ts = list.map(a => Date.parse(a.date));
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+      if (Math.abs(ts[i] - ts[j]) > 36 * 3600e3) continue;
+      const A = ks[i], B = ks[j]; if (A.size < 2 || B.size < 2) continue;
+      let shared = 0; for (const k of A) if (B.has(k)) shared++;
+      if (shared >= 3 || (shared >= 2 && shared / Math.min(A.size, B.size) >= 0.5)) { const a = find(i), b = find(j); if (a !== b) parent[b] = a; }
+    }
+    const m = new Map();
+    list.forEach((a, i) => { const r = find(i); if (!m.has(r)) m.set(r, []); m.get(r).push(a); });
+    const score = a => (state.read.has(a.id) ? 0 : 4) + (a.body ? 2 : 0) + Date.parse(a.date) / 1e13;
+    return [...m.values()].map(g => { const rep = g.slice().sort((x, y) => score(y) - score(x))[0]; return [rep, ...g.filter(x => x !== rep).sort((x, y) => y.date.localeCompare(x.date))]; })
+      .sort((x, y) => Math.max(...y.map(a => Date.parse(a.date))) - Math.max(...x.map(a => Date.parse(a.date))));
+  }
+  let muteRes = [];
+  const rebuildMutes = () => { muteRes = state.mutes.map(m => new RegExp('(^|[^\\p{L}\\p{N}])' + norm(m).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'u')); };
+  rebuildMutes();
+  const isMuted = a => muteRes.length > 0 && muteRes.some(r => r.test(norm(a.headline + ' ' + (a.trail || ''))));
+
+  function renderTrending(items) {
+    const box = $('trend'); box.innerHTML = '';
+    if (!state.trending || state.current !== 'all' || state.topicFilter) return;
+    const cutoff = Date.now() - 12 * 3600e3;
+    const hot = groupItems(items.filter(a => Date.parse(a.date) >= cutoff))
+      .map(g => ({ g, src: new Set(g.map(srcOf)).size }))
+      .filter(x => x.src >= 3 || x.g.length >= 4)
+      .sort((x, y) => (y.src * 3 + y.g.length) - (x.src * 3 + x.g.length)).slice(0, 6);
+    hot.forEach(({ g, src }) => {
+      const b = el('button', 'hot');
+      b.appendChild(el('b', null, '🔥 ' + (src > 1 ? src + ' sources · ' : '') + g.length + ' articles'));
+      b.appendChild(el('span', null, g[0].headline));
+      b.onclick = () => { state.topicFilter = { items: g }; window.scrollTo(0, 0); load(false); };
+      box.appendChild(b);
+    });
+  }
+  function renderTopicBar() {
+    const b = $('topicBar'); b.innerHTML = ''; b.classList.toggle('on', !!state.topicFilter);
+    if (!state.topicFilter) return;
+    b.appendChild(el('span', null, '🔥 ' + state.topicFilter.items.length + ' articles on this story'));
+    const x = el('button', 'chip', '✕ Close'); x.onclick = () => { state.topicFilter = null; load(false); };
+    b.appendChild(x);
+  }
+
+  let shown = [], shownGroups = null;
   let loadToken = 0;
   async function load(force) {
     const token = ++loadToken;
-    if (state.current === 'read') {
-      shown = state.archive; render();
-      setStatus(shown.length ? '' : 'Articles you open will be kept here (no API calls needed)');
+    renderTopicBar();
+    if (state.topicFilter) {
+      shown = state.topicFilter.items; shownGroups = null; $('trend').innerHTML = ''; render();
+      setStatus(new Set(shown.map(srcOf)).size + ' sources'); return;
+    }
+    if (state.current === 'read' || state.current === 'saved') {
+      shown = state.current === 'read' ? state.archive : state.saved; shownGroups = null; $('trend').innerHTML = ''; render();
+      setStatus(shown.length ? '' : state.current === 'read' ? 'Articles you open will be kept here (no API calls needed)'
+        : 'Tap ☆ at the top of an article to keep it here. Saved articles never expire.');
       return;
     }
     const topics = state.current === 'all' ? state.topics.filter(t => !isPl(t)) : state.topics.filter(t => topicKey(t) === state.current);
@@ -731,24 +970,36 @@
     results.forEach(r => { if (r.status === 'fulfilled') r.value.forEach(a => { if (!seen.has(a.id)) { seen.add(a.id); items.push(a); } }); });
     items.sort((a, b) => b.date.localeCompare(a.date));
     const err = results.find(r => r.status === 'rejected');
-    const unread = items.filter(a => !state.read.has(a.id));
-    shown = state.hideRead ? unread : items;
+    const mutedCount = items.filter(isMuted).length;
+    items = items.filter(a => !isMuted(a));
+    if (state.hidePaid) items = items.filter(a => paidHint(a) !== 'partial');
+    const groups = state.group ? groupItems(items) : items.map(a => [a]);
+    const unreadGroups = groups.filter(g => g.some(a => !state.read.has(a.id)));
+    shownGroups = state.hideRead ? unreadGroups : groups;
+    shown = shownGroups.map(g => g[0]);
     render();
+    if (state.current === 'all' && state.trending) {
+      // trending also looks at saved Polish articles (no extra API calls)
+      const pl = (await Promise.all(state.topics.filter(isPl).map(t => kv.get('feed_' + topicKey(t))))).flatMap(c => c ? prune(c.items) : []);
+      if (token === loadToken) renderTrending(items.concat(pl.filter(a => !isMuted(a))));
+    } else $('trend').innerHTML = '';
+    const merged = items.length - groups.length;
     setStatus(err ? err.reason.message : !items.length ? 'No articles found'
-      : !unread.length ? "You're all caught up ✓ — new articles appear as they're published"
-      : unread.length + ' unread');
+      : !unreadGroups.length ? "You're all caught up ✓ — new articles appear as they're published"
+      : unreadGroups.length + (state.group ? ' unread stories' : ' unread') + (merged > 0 ? ' · ' + merged + ' duplicates grouped' : '') + (mutedCount ? ' · ' + mutedCount + ' muted' : ''));
   }
 
   // ---------- Rendering ----------
   function renderTabs() {
     const tabs = $('tabs'); tabs.innerHTML = '';
     const all = [{ k: 'all', label: 'All' }, ...state.topics.filter(t => !isPl(t)).map(t => ({ k: topicKey(t), label: topicLabel(t) })),
-      ...state.topics.filter(isPl).map(t => ({ k: topicKey(t), label: '🇵🇱 ' + topicLabel(t) })), { k: 'read', label: 'Read', n: state.archive.length }];
+      ...state.topics.filter(isPl).map(t => ({ k: topicKey(t), label: '🇵🇱 ' + topicLabel(t) })),
+      { k: 'saved', label: '⭐ Saved', n: state.saved.length }, { k: 'read', label: 'Read', n: state.archive.length }];
     if (!all.some(x => x.k === state.current)) state.current = 'all';
     all.forEach(x => {
       const b = el('button', 'chip' + (x.k === state.current ? ' on' : ''), x.label);
       if (x.n) b.appendChild(el('span', 'n', x.n));
-      b.onclick = () => { state.current = x.k; store.set('current', x.k); renderTabs(); window.scrollTo(0, 0); load(false); };
+      b.onclick = () => { state.topicFilter = null; state.current = x.k; store.set('current', x.k); renderTabs(); window.scrollTo(0, 0); load(false); };
       tabs.appendChild(b);
     });
     const on = tabs.querySelector('.on'); if (on) on.scrollIntoView({ inline: 'center', block: 'nearest' });
@@ -756,27 +1007,56 @@
 
   function render() {
     const list = $('list'); list.innerHTML = '';
-    const inRead = state.current === 'read';
+    const inLib = !state.topicFilter && (state.current === 'read' || state.current === 'saved');
+    const inRead = inLib;
     const firstWithPic = shown.find(a => a.thumb);
-    shown.forEach(a => {
-      const isRead = !inRead && state.read.has(a.id);
+    shown.forEach((a, idx) => {
+      const group = shownGroups ? shownGroups[idx] : [a];
+      const isRead = !inLib && group.every(x => state.read.has(x.id));
       const li = el('li', (isRead ? 'read' : '') + (state.imgPos === 'hero' && a === firstWithPic ? ' hero' : ''));
+      li.dataset.id = a.id;
       const meta = el('div', 'meta');
-      if (!inRead && !isRead) meta.appendChild(el('span', 'dot'));
-      meta.appendChild(document.createTextNode(a.section + ' · ' + (inRead && a.readAt ? 'read ' + ago(a.readAt) : ago(a.date)) +
+      if (!inLib && !isRead) meta.appendChild(el('span', 'dot'));
+      const when = state.current === 'read' && !state.topicFilter && a.readAt ? 'read ' + ago(a.readAt)
+        : state.current === 'saved' && !state.topicFilter && a.savedAt ? 'saved ' + ago(a.savedAt) : ago(a.date);
+      meta.appendChild(document.createTextNode(a.section + ' · ' + when +
         (a.words ? ' · ' + Math.max(1, Math.round(a.words / 230)) + ' min' : '')));
+      if (state.current !== 'saved' && isSaved(a.id)) meta.appendChild(el('span', 'badge saved', '⭐'));
+      const ph = paidHint(a);
+      if (ph === 'partial') meta.appendChild(el('span', 'badge paid', '🔒 Paid'));
+      else if (ph === 'likely') meta.appendChild(el('span', 'badge paid', '🔒 Likely paid'));
       if (isRead) meta.appendChild(el('span', 'badge', '✓ Read'));
       const txt = el('div', 'txt');
       txt.appendChild(meta);
       txt.appendChild(el('p', 'headline', a.headline));
       if (a.trail) txt.appendChild(el('p', 'trail', a.trail));
+      if (group.length > 1) {
+        const others = group.slice(1);
+        const srcs = [...new Set(others.map(srcOf))];
+        const more = el('button', 'more-src', '+' + others.length + ' more · ' + srcs.slice(0, 3).join(', ') + (srcs.length > 3 ? '…' : '') + ' ▾');
+        let sub = null;
+        more.onclick = e => {
+          e.stopPropagation();
+          if (sub) { sub.remove(); sub = null; more.textContent = more.textContent.replace('▴', '▾'); return; }
+          sub = el('ul', 'sub');
+          others.forEach(o => {
+            const s2 = el('li', state.read.has(o.id) ? 'read' : '');
+            s2.appendChild(el('div', 'meta', srcOf(o) + ' · ' + ago(o.date)));
+            s2.appendChild(el('div', null, o.headline));
+            s2.onclick = ev => { ev.stopPropagation(); openArticle(o, s2, { group }); };
+            sub.appendChild(s2);
+          });
+          txt.appendChild(sub); more.textContent = more.textContent.replace('▾', '▴');
+        };
+        txt.appendChild(more);
+      }
       const row = el('div', 'item'); row.appendChild(txt);
       if (a.thumb && (state.pics === 'list' || state.pics === 'both')) row.appendChild(picture(a.thumb, 'thumb'));
       li.appendChild(row);
-      li.onclick = () => openArticle(a, li);
+      li.onclick = () => openArticle(a, li, { group });
       list.appendChild(li);
     });
-    const unreadShown = shown.filter(a => !state.read.has(a.id));
+    const unreadShown = (shownGroups ? shownGroups.flat() : shown).filter(a => !state.read.has(a.id));
     if (!inRead && unreadShown.length) {
       const li = el('li', 'more');
       const b = el('button', 'btn ghost', 'Mark all ' + unreadShown.length + ' as read');
@@ -785,22 +1065,51 @@
     }
   }
 
-  async function openArticle(a, li) {
-    stopSpeaking(); chunks = []; pos = 0;
+  let currentArticle = null;
+  const isSaved = id => state.saved.some(x => x.id === id);
+  function updateSaveBtn() { $('saveBtn').textContent = currentArticle && isSaved(currentArticle.id) ? '⭐' : '☆'; }
+  function toggleSave() {
+    const a = currentArticle; if (!a) return;
+    if (isSaved(a.id)) state.saved = state.saved.filter(x => x.id !== a.id);
+    else state.saved.unshift(Object.assign({}, a, { savedAt: new Date().toISOString() }));
+    kv.set('saved', state.saved); updateSaveBtn(); renderTabs();
+  }
+  $('saveBtn').onclick = toggleSave;
+
+  async function openArticle(a, li, opts = {}) {
+    stopSpeaking(false, !!opts.brief); chunks = []; pos = 0;
+    currentArticle = a; updateSaveBtn();
     const art = $('articleEl'); art.innerHTML = ''; art.dataset.id = a.id;
     art.appendChild(el('div', 'kicker', a.section));
     art.appendChild(el('h2', 'title', a.headline));
     if (a.trail) art.appendChild(el('p', 'standfirst', a.trail));
     const when = new Date(a.date).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
     art.appendChild(el('div', 'byline', [a.byline, when].filter(Boolean).join(' · ')));
+    const bannerBox = el('div'); art.appendChild(bannerBox);
     const leadBox = el('div'); art.appendChild(leadBox);
+    const showBanner = () => {
+      bannerBox.innerHTML = '';
+      const pw = a.paywall || (a.partial ? { level: 'maybe', reasons: ['the text is very short'] } : null);
+      const hint = !pw && a.needsText && !a.body ? paidHint(a) : '';
+      if (!pw && !hint) return;
+      if (pw && pw.level === 'full') return;
+      const sure = pw && pw.level === 'partial';
+      const box = el('div', 'banner ' + (sure ? 'partial' : 'maybe'));
+      box.appendChild(el('span', 'ic', sure ? '🔒' : '⚠️'));
+      const t = el('div');
+      t.appendChild(el('b', null, sure ? 'Subscriber-only article: only the free part is shown'
+        : hint ? 'This source is often paywalled' : 'This may not be the full article'));
+      t.appendChild(document.createTextNode(sure ? 'The rest is behind ' + (a.credit || 'the site') + "'s paywall."
+        : hint ? 'Checking the page…' : 'It looks shorter than a complete article.'));
+      if (pw && pw.reasons.length) t.appendChild(el('small', null, 'Detected: ' + pw.reasons.join('; ')));
+      box.appendChild(t); bannerBox.appendChild(box);
+    };
     const bodyBox = el('div'); art.appendChild(bodyBox);
     art.appendChild(el('div', 'source', 'Source: ' + (a.credit || 'The Guardian')));
     art.setAttribute('lang', a.lang || 'en');
     const showLead = () => { leadBox.innerHTML = ''; if (a.thumb && (state.pics === 'article' || state.pics === 'both')) leadBox.appendChild(picture(a.thumb, 'lead' + (state.leadStyle === 'framed' ? '' : ' ' + state.leadStyle))); };
     const showBody = () => {
       bodyBox.innerHTML = '';
-      if (a.partial) bodyBox.appendChild(el('p', 'note', 'This may be only part of the article — the site may limit it to subscribers.'));
       if (a.body) { const b = cleanBody(a.body); b.className = 'body'; bodyBox.appendChild(b); }
       else { bodyBox.appendChild(el('p', 'note', 'Full text unavailable' + (a.fetchError ? ' (' + a.fetchError + ')' : '') + '. Showing the summary.'));
              const b = el('div', 'body'); b.appendChild(el('p', null, a.trail || '')); bodyBox.appendChild(b); }
@@ -810,16 +1119,17 @@
       state.archive.unshift(Object.assign({}, a, { readAt: new Date().toISOString() }));
       state.archive = state.archive.slice(0, ARCHIVE_MAX); kv.set('archive', state.archive);
     };
-    state.read.add(a.id); saveRead();
+    state.read.add(a.id); (opts.group || []).forEach(x => state.read.add(x.id)); saveRead();
     if (li && state.current !== 'read') { li.classList.add('read'); }
     openView('reader');
     $('reader').scrollTop = 0;
-    showLead();
+    showLead(); showBanner();
     if (a.needsText && !a.body) {
       bodyBox.appendChild(el('p', 'note', 'Fetching the full article…'));
       try { await getFullText(a); a.fetchError = ''; } catch (e) { a.fetchError = e.message; }
       if (art.dataset.id !== a.id) return;   // user already opened something else
-      showLead();
+      showLead(); showBanner();
+      if (a.body && isSaved(a.id)) { state.saved = state.saved.map(x => x.id === a.id ? Object.assign({}, a, { savedAt: x.savedAt }) : x); kv.set('saved', state.saved); }
     }
     showBody();
     if (!state.archive.some(x => x.id === a.id) || a.body) archiveIt();
@@ -860,13 +1170,15 @@
   }
   function highlight() {
     document.querySelectorAll('.speaking').forEach(e => e.classList.remove('speaking'));
-    const c = chunks[pos]; if (!c || !playing) return;
+    const c = chunks[pos]; if (!c || !playing || !c.elm) return;
     c.elm.classList.add('speaking');
     c.elm.scrollIntoView({ block: 'center', behavior: 'smooth' });
   }
   function updatePlayer() {
     $('playBtn').textContent = playing ? '⏸' : '▶';
-    $('pinfo').textContent = chunks.length ? 'Part ' + Math.min(pos + 1, chunks.length) + ' of ' + chunks.length : '';
+    $('pinfo').textContent = brief && brief.mode === 'full' ? 'Story ' + (brief.i + 1) + ' of ' + brief.items.length + ' · part ' + Math.min(pos + 1, chunks.length) + '/' + chunks.length
+      : brief ? 'Headline ' + Math.min(pos + 1, chunks.length) + ' of ' + chunks.length
+      : chunks.length ? 'Part ' + Math.min(pos + 1, chunks.length) + ' of ' + chunks.length : '';
     $('speedBtn').textContent = state.rate + '×';
   }
   async function keepAwake(on) {
@@ -882,10 +1194,10 @@
     pos = i; playing = true; keepAwake(true);
     const step = () => {
       if (token !== speakToken) return;
-      if (pos >= chunks.length) { stopSpeaking(true); return; }
+      if (pos >= chunks.length) { if (brief && brief.mode === 'full') { brief.i++; playBriefItem(); } else stopSpeaking(true); return; }
       highlight(); updatePlayer();
       const u = new SpeechSynthesisUtterance(chunks[pos].text);
-      const lang = $('articleEl').getAttribute('lang') || 'en';
+      const lang = chunks[pos].lang || $('articleEl').getAttribute('lang') || 'en';
       const v = pickVoice(lang); if (v) { u.voice = v; u.lang = v.lang; } else u.lang = lang === 'pl' ? 'pl-PL' : 'en-GB';
       u.rate = state.rate;
       u.onend = () => { if (token !== speakToken) return; pos++; step(); };
@@ -895,15 +1207,49 @@
     step();
   }
   function pauseSpeaking() { speakToken++; playing = false; if (synth) synth.cancel(); keepAwake(false); highlight(); updatePlayer(); }
-  function stopSpeaking(finished) {
-    speakToken++; playing = false; if (synth) synth.cancel(); keepAwake(false);
+  function stopSpeaking(finished, keepBrief) {
+    speakToken++; playing = false; if (synth) synth.cancel();
     document.querySelectorAll('.speaking').forEach(e => e.classList.remove('speaking'));
-    $('player').classList.remove('on');
+    if (!keepBrief) { keepAwake(false); brief = null; $('player').classList.remove('on', 'brief'); document.body.classList.remove('has-player'); }
     if (finished === true) pos = 0;
   }
+  function showPlayer(isBrief) { $('player').classList.add('on'); $('player').classList.toggle('brief', !!isBrief); document.body.classList.add('has-player'); }
   $('listenBtn').onclick = () => {
     if (!synth) { alertBox('Text-to-speech is not available in this browser.'); return; }
-    chunks = buildChunks(); $('player').classList.add('on'); speakFrom(0);
+    stopSpeaking(); chunks = buildChunks(); showPlayer(false); speakFrom(0);
+  };
+
+  // ---------- Briefing: read stories one after another ----------
+  let brief = null;
+  const groupOf = a => (shownGroups || []).find(g => g[0] === a) || [a];
+  function startBriefing() {
+    if (!synth) { setStatus('Text-to-speech is not available in this browser.'); return; }
+    if (brief) { stopSpeaking(); return; }
+    const lib = !state.topicFilter && (state.current === 'read' || state.current === 'saved');
+    const list = shown.filter(a => lib || !groupOf(a).every(x => state.read.has(x.id))).slice(0, state.briefMax);
+    if (!list.length) { setStatus('Nothing unread to read out in this tab.'); return; }
+    stopSpeaking();
+    brief = { items: list, i: 0, mode: state.briefMode };
+    showPlayer(true);
+    if (brief.mode === 'heads') {
+      chunks = list.map(a => ({ elm: document.querySelector('#list li[data-id="' + CSS.escape(a.id) + '"]'),
+        text: a.headline.replace(/[.!?]?\s*$/, '.') + ' ' + (a.trail || ''), lang: a.lang || 'en' }));
+      speakFrom(0);
+    } else playBriefItem();
+  }
+  async function playBriefItem() {
+    const b = brief; if (!b) return;
+    if (b.i >= b.items.length) { stopSpeaking(true); setStatus('Briefing finished ✓'); return; }
+    const a = b.items[b.i];
+    await openArticle(a, document.querySelector('#list li[data-id="' + CSS.escape(a.id) + '"]'), { brief: true, group: groupOf(a) });
+    if (brief !== b) return;
+    chunks = buildChunks(); speakFrom(0);
+  }
+  $('briefBtn').onclick = startBriefing;
+  $('nextBtn').onclick = () => {
+    if (!brief) return;
+    if (brief.mode === 'full') { speakToken++; if (synth) synth.cancel(); brief.i++; playBriefItem(); }
+    else speakFrom(Math.min(pos + 1, chunks.length));
   };
   $('playBtn').onclick = () => playing ? pauseSpeaking() : speakFrom(pos);
   $('stopBtn').onclick = () => stopSpeaking();
@@ -917,11 +1263,12 @@
     const i = chunks.findIndex(c => c.elm === e.target || c.elm.contains(e.target));
     if (i >= 0) speakFrom(i);
   });
-  function alertBox(msg) { $('pinfo').textContent = msg; $('player').classList.add('on'); }
+  function alertBox(msg) { $('pinfo').textContent = msg; showPlayer(false); }
   if (synth && 'onvoiceschanged' in synth) synth.onvoiceschanged = () => { if ($('settings').classList.contains('open')) renderSettings(); };
 
   // ---------- Views & Android back button ----------
   function openView(id) {
+    if ($(id).classList.contains('open')) return;
     document.querySelectorAll('.view.open').forEach(v => v.classList.remove('open'));
     $(id).classList.add('open');
     document.body.style.overflow = 'hidden';
@@ -995,6 +1342,24 @@
     });
 
     choices('hideGrid', 'hideRead', [[true, 'Hide them'], [false, 'Show them, marked ✓ Read']]);
+    const mg = $('muteGrid'); mg.innerHTML = '';
+    state.mutes.forEach(w => { const b = el('button', 'chip on', w); b.appendChild(el('span', 'x', '✕'));
+      b.onclick = () => { state.mutes = state.mutes.filter(x => x !== w); store.set('mutes', state.mutes); rebuildMutes(); renderSettings(); }; mg.appendChild(b); });
+    choices('groupGrid', 'group', [[true, 'On'], [false, 'Off']]);
+    choices('trendGrid', 'trending', [[true, 'Show'], [false, 'Hide']]);
+    choices('briefModeGrid', 'briefMode', [['full', 'Full articles'], ['heads', 'Headlines + summaries']]);
+    choices('briefMaxGrid', 'briefMax', [[5, '5'], [10, '10'], [15, '15'], [30, '30']]);
+    choices('bgGrid', 'bg', [[true, 'On'], [false, 'Off']], setupBgSync);
+    const ld = store.get('lastDownload', ''); $('dlInfo').textContent = 'Downloads the full text and pictures of all unread articles so they are ready without signal. Same as ⬇ at the top.' + (ld ? ' Last download: ' + ago(ld) + '.' : '');
+    const ng = $('nkwGrid'); ng.innerHTML = '';
+    state.nkw.forEach(w => { const b = el('button', 'chip on', w); b.appendChild(el('span', 'x', '✕'));
+      b.onclick = () => { state.nkw = state.nkw.filter(x => x !== w); store.set('nkw', state.nkw); renderSettings(); }; ng.appendChild(b); });
+    choices('nhotGrid', 'nhot', [[0, 'Off'], [3, '3+ sources'], [4, '4+ sources'], [5, '5+ sources']]);
+    choices('nbriefGrid', 'nbrief', [['', 'Off'], ['06:30', '6:30'], ['07:00', '7:00'], ['07:30', '7:30'], ['08:00', '8:00']]);
+    choices('nquietGrid', 'nquiet', [['', 'Off'], ['23-7', '23:00–07:00'], ['22-8', '22:00–08:00']]);
+    if (!$('notifStatus').dataset.touched) setNotifStatus(state.notifOn ? 'On ✓ Your Worker checks every 30 minutes.' : 'Off. Needs your Worker with the notification setup from the chat.', true);
+    syncConfig(); scheduleNotifSync();
+    choices('paidGrid', 'hidePaid', [[false, 'Show, marked 🔒'], [true, 'Hide confirmed paid ones']]);
     choices('keepGrid', 'keepDays', [[1, '1 day'], [3, '3 days'], [7, '7 days'], [14, '14 days']]);
 
     const pg = $('paletteGrid'); pg.innerHTML = '';
@@ -1112,6 +1477,13 @@
       });
     } catch (e) { box.textContent = 'Tag search failed (' + e.message + ')'; }
   }
+  function addMute() {
+    const w = $('muteInput').value.trim(); if (!w) return;
+    if (!state.mutes.some(x => x.toLowerCase() === w.toLowerCase())) state.mutes.push(w);
+    store.set('mutes', state.mutes); rebuildMutes(); $('muteInput').value = ''; renderSettings();
+  }
+  $('addMuteBtn').onclick = addMute;
+  $('muteInput').addEventListener('keydown', e => { if (e.key === 'Enter') addMute(); });
   $('saveWorkerBtn').onclick = () => {
     state.worker = $('workerInput').value.trim(); state.workerKey = $('workerKeyInput').value.trim();
     store.set('worker', state.worker); store.set('workerKey', state.workerKey);
@@ -1157,16 +1529,186 @@
   $('tagInput').addEventListener('keydown', e => { if (e.key === 'Enter') searchTags(); });
   $('addKwBtn').onclick = addKeyword;
   $('kwInput').addEventListener('keydown', e => { if (e.key === 'Enter') addKeyword(); });
-  $('clearCacheBtn').onclick = async () => { await kv.clear('feed_'); $('clearCacheBtn').textContent = 'Cleared ✓'; };
+  $('clearCacheBtn').onclick = async () => { await kv.clear('feed_'); try { await caches.delete(IMG_CACHE); } catch {} $('clearCacheBtn').textContent = 'Cleared ✓'; };
   $('clearReadBtn').onclick = () => { state.read.clear(); saveRead(); state.archive = []; kv.set('archive', []); renderTabs(); $('clearReadBtn').textContent = 'Reset ✓'; };
 
   $('settingsBtn').onclick = () => { renderSettings(); openView('settings'); };
   $('refreshBtn').onclick = () => load(true);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) load(false); });
 
+  // ---------- Offline: download everything ----------
+  const IMG_CACHE = 'mynews-img';
+  let downloading = false;
+  async function downloadAll() {
+    if (downloading) return; downloading = true;
+    const btns = [$('dlBtn'), $('dlBtn2')]; btns.forEach(b => b.disabled = true);
+    try {
+      setStatus('⬇ Checking for new articles…');
+      const res = await Promise.allSettled(state.topics.map(t => fetchTopic(t, false)));
+      const seen = new Set(); const items = [];
+      res.forEach(r => { if (r.status === 'fulfilled') r.value.forEach(a => { if (!seen.has(a.id)) { seen.add(a.id); items.push(a); } }); });
+      const unread = items.filter(a => !state.read.has(a.id) && !isMuted(a));
+      const needText = unread.filter(a => a.needsText && !a.body);
+      let done = 0, failed = 0; const q = needText.slice();
+      await Promise.all([0, 1, 2].map(async () => {
+        while (q.length) { const a = q.shift(); try { await getFullText(a); } catch { failed++; } done++; setStatus('⬇ Full text ' + done + ' / ' + needText.length + '…'); }
+      }));
+      let pics = 0;
+      if (state.pics !== 'off' && 'caches' in window) {
+        const urls = [...new Set(unread.map(a => a.thumb).filter(Boolean))];
+        const cache = await caches.open(IMG_CACHE); const pq = urls.slice(); let pd = 0;
+        await Promise.all([0, 1, 2, 3].map(async () => {
+          while (pq.length) {
+            const u = pq.shift();
+            try {
+              if (!(await cache.match(u))) {
+                // via the Worker the picture comes back in a form the phone can store compactly
+                const r = state.worker && state.workerKey
+                  ? await fetch(state.worker.replace(/\/+$/, '') + '/?url=' + encodeURIComponent(u), { headers: { 'x-key': state.workerKey } })
+                  : await fetch(u, { mode: 'cors' });
+                if (r.ok) { await cache.put(u, r); pics++; }
+              } else pics++;
+            } catch {}
+            pd++; setStatus('⬇ Pictures ' + pd + ' / ' + urls.length + '…');
+          }
+        }));
+        const keys = await cache.keys();                               // keep the picture store tidy
+        for (const k of keys.slice(0, Math.max(0, keys.length - 600))) await cache.delete(k);
+      }
+      store.set('lastDownload', new Date().toISOString());
+      setStatus('✓ Ready offline: ' + unread.length + ' unread articles' + (pics ? ', ' + pics + ' pictures' : '') + (failed ? ' (' + failed + " couldn't be fetched)" : ''));
+      renderTabs(); render();
+    } catch (e) { setStatus('Download stopped: ' + e.message); }
+    finally { downloading = false; btns.forEach(b => b.disabled = false); }
+  }
+  $('dlBtn').onclick = downloadAll;
+  $('dlBtn2').onclick = () => { history.back(); setTimeout(downloadAll, 300); };
+
+  // ---------- Background refresh (Android decides when) ----------
+  // The background worker can't read the app's settings, so keep a copy where it can
+  function syncConfig() {
+    kv.set('config', {
+      key: state.key, keepDays: state.keepDays, worker: state.worker, workerKey: state.workerKey,
+      topics: state.topics.filter(t => ['section', 'tag', 'search'].includes(t.type)).map(t => ({ ck: 'feed_' + topicKey(t), type: t.type, id: t.id, q: t.q }))
+    });
+  }
+  async function setupBgSync() {
+    let msg = '';
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      if (!('periodicSync' in reg)) msg = 'Not supported by this browser. Installing the app from Chrome (⋮ → Install app) gives it a chance.';
+      else {
+        const p = await navigator.permissions.query({ name: 'periodic-background-sync' });
+        if (!state.bg) { await reg.periodicSync.unregister('news-refresh'); msg = 'Off'; }
+        else if (p.state !== 'granted') msg = 'Waiting for Android: it allows this once the app is installed and used regularly.';
+        else { await reg.periodicSync.register('news-refresh', { minInterval: 4 * 3600e3 }); msg = 'On. Android picks the moments, usually a few times a day (Guardian topics).'; }
+      }
+    } catch (e) { msg = 'Not available (' + e.message + ')'; }
+    const last = await kv.get('bglast');
+    $('bgStatus').textContent = msg + (last ? ' Last background refresh: ' + ago(last) + '.' : '');
+  }
+  async function mergeBackgroundCalls() {   // calls made in the background count towards the daily budget
+    const sw = await kv.get('swcalls');
+    if (sw && sw.n) { if (sw.day === today()) for (let i = 0; i < sw.n; i++) countCall(); await kv.set('swcalls', { day: today(), n: 0 }); }
+  }
+
+  // ---------- Notifications (through the Worker) ----------
+  const b64uToBytes = s => { const b = atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)); return Uint8Array.from(b, c => c.charCodeAt(0)); };
+  async function workerJson(path, opts = {}) {
+    if (!state.worker || !state.workerKey) throw new Error('Set up your Worker first (Settings → More sources)');
+    const r = await fetch(state.worker.replace(/\/+$/, '') + path, Object.assign({}, opts, { headers: { 'x-key': state.workerKey, 'Content-Type': 'application/json' } }));
+    const t = await r.text(); let j = {}; try { j = JSON.parse(t); } catch {}
+    if (!r.ok) throw new Error(j.error || (r.status === 404 ? 'Your Worker needs the new version of worker.js' : 'Worker answered ' + r.status));
+    return j;
+  }
+  function notifConfig(sub) {
+    return { subscription: sub ? sub.toJSON() : null, keywords: state.nkw, hotMin: state.nhot, briefing: state.nbrief, quiet: state.nquiet,
+      tzOffset: new Date().getTimezoneOffset(), guardianKey: state.key || '',
+      rss: state.topics.filter(isRss).map(t => ({ label: t.label, url: t.url, lang: t.lang || '' })) };
+  }
+  const setNotifStatus = (t, auto) => { $('notifStatus').textContent = t; if (!auto) $('notifStatus').dataset.touched = '1'; };
+  async function notifOn() {
+    try {
+      if (!('Notification' in window) || !('PushManager' in window)) throw new Error('This browser does not support notifications. Use the installed app.');
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') throw new Error('Notifications were not allowed. Enable them in Android Settings → Apps → My News (or your browser) → Notifications.');
+      setNotifStatus('Connecting…');
+      const { publicKey } = await workerJson('/vapid');
+      const reg = await navigator.serviceWorker.ready;
+      let sub = await reg.pushManager.getSubscription();
+      if (sub && store.get('vapidKey', '') !== publicKey) { await sub.unsubscribe(); sub = null; }
+      if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uToBytes(publicKey) });
+      store.set('vapidKey', publicKey);
+      await workerJson('/config', { method: 'POST', body: JSON.stringify(notifConfig(sub)) });
+      state.notifOn = true; store.set('notifOn', true);
+      setNotifStatus('On ✓ Your Worker checks every 30 minutes.');
+    } catch (e) { setNotifStatus('✗ ' + e.message); }
+  }
+  async function notifOff() {
+    try {
+      const reg = await navigator.serviceWorker.ready; const sub = await reg.pushManager.getSubscription();
+      if (sub) await sub.unsubscribe();
+      state.notifOn = false; store.set('notifOn', false);
+      await workerJson('/config', { method: 'POST', body: JSON.stringify(notifConfig(null)) });
+      setNotifStatus('Off');
+    } catch (e) { setNotifStatus('Off (' + e.message + ')'); }
+  }
+  let notifTimer = null;
+  function scheduleNotifSync() {
+    if (!state.notifOn) return;
+    clearTimeout(notifTimer);
+    notifTimer = setTimeout(async () => {
+      try { const reg = await navigator.serviceWorker.ready; const sub = await reg.pushManager.getSubscription();
+        if (sub) await workerJson('/config', { method: 'POST', body: JSON.stringify(notifConfig(sub)) }); } catch {}
+    }, 1500);
+  }
+  $('notifOnBtn').onclick = notifOn;
+  $('notifOffBtn').onclick = notifOff;
+  $('notifTestBtn').onclick = async () => {
+    try { setNotifStatus('Sending a test…'); const r = await workerJson('/test', { method: 'POST' });
+      setNotifStatus(r.ok ? 'Test sent ✓ It should arrive within a few seconds.' : '✗ Push service answered ' + r.status + (r.status === 404 || r.status === 410 ? ': turn notifications off and on again.' : ''));
+    } catch (e) { setNotifStatus('✗ ' + e.message); }
+  };
+  function addNkw() {
+    const w = $('nkwInput').value.trim(); if (!w) return;
+    if (!state.nkw.some(x => x.toLowerCase() === w.toLowerCase())) state.nkw.push(w);
+    store.set('nkw', state.nkw); $('nkwInput').value = ''; renderSettings();
+  }
+  $('addNkwBtn').onclick = addNkw;
+  $('nkwInput').addEventListener('keydown', e => { if (e.key === 'Enter') addNkw(); });
+
+  // Open an article from a notification tap
+  async function openFromNotice(item) {
+    if (!item) return;
+    for (const t of state.topics) {
+      const c = await kv.get('feed_' + topicKey(t));
+      const f = c && c.items.find(x => x.id === item.id || (item.url && x.id === 'rss:' + item.url));
+      if (f) return openArticle(f);
+    }
+    if (item.kind === 'rss') return openArticle({ id: 'rss:' + item.url, url: item.url, headline: item.title, trail: item.trail || '', section: item.source,
+      credit: item.source, needsText: true, date: item.date || new Date().toISOString(), lang: item.lang || 'en' });
+    if (item.kind === 'guardian') {
+      try {
+        countCall();
+        const r = await fetch(API + item.id + '?' + new URLSearchParams({ 'api-key': state.key || 'test', 'show-fields': 'headline,trailText,byline,body,wordcount,thumbnail,main', 'show-elements': 'image' }));
+        return openArticle(mapGuardian((await r.json()).response.content));
+      } catch { setStatus("Couldn't open that story: no connection?"); }
+    }
+  }
+  function checkHashOpen() {
+    const m = /^#open=(.+)$/.exec(location.hash);
+    if (!m) return;
+    try { history.replaceState(null, '', location.pathname); } catch {}
+    try { openFromNotice(JSON.parse(decodeURIComponent(m[1]))); } catch {}
+  }
+  if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', e => { if (e.data && e.data.open) openFromNotice(e.data.open); });
+
   // ---------- Start ----------
-  applyLook(); renderTabs(); load(false);
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  applyLook(); renderTabs();
+  await mergeBackgroundCalls();
+  load(false); syncConfig(); checkHashOpen();
+  try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch {}
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').then(() => { setupBgSync(); scheduleNotifSync(); }).catch(() => {});
 })();
 </script>
 </body>
