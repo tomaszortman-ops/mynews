@@ -86,6 +86,12 @@
   .player .pbtn.ghost { background: var(--chip); color: var(--text); }
   .player .pinfo { flex: 1; font-size: 13px; color: var(--muted); }
   .player .speed { padding: 8px 12px; border-radius: 16px; background: var(--chip); font-size: 14px; font-weight: 600; }
+  .item { display: flex; gap: 12px; align-items: flex-start; }
+  .item .txt { flex: 1; min-width: 0; }
+  .thumb { flex: none; width: 92px; height: 92px; border-radius: 10px; object-fit: cover; background: var(--chip); }
+  body.compact .thumb { width: 60px; height: 60px; border-radius: 8px; }
+  #list li.read .thumb { filter: grayscale(0.6); }
+  .lead { display: block; width: 100%; max-height: 300px; object-fit: cover; border-radius: 10px; margin: 4px 0 14px; background: var(--chip); }
   .source { font-size: 12px; color: var(--muted); margin-top: 28px; padding-top: 12px; border-top: 1px solid var(--line); }
 
   .settings { max-width: 680px; margin: 0 auto; padding: 16px 18px 80px; }
@@ -187,6 +193,9 @@
     <div class="grid" id="layoutGrid"></div>
     <h4>Summaries under headlines</h4>
     <div class="grid" id="trailGrid"></div>
+    <h4>Pictures</h4>
+    <div class="grid" id="picsGrid"></div>
+    <p class="hint">The article's main photo, sent with the text, so no extra API calls. Each picture uses a little mobile data (around 30–60 KB).</p>
     <h4>Article font</h4>
     <div class="grid" id="fontGrid"></div>
 
@@ -306,6 +315,7 @@
     budget: store.get('budget', 400),
     voice: store.get('voice', ''),
     rate: store.get('rate', 1),
+    pics: store.get('pics', 'both'),
     read: new Set(store.get('read', [])),
     current: store.get('current', 'all'),
     archive
@@ -331,6 +341,14 @@
     const h = Math.round(m / 60); if (h < 24) return h + 'h ago';
     const d = Math.round(h / 24); if (d < 7) return d + 'd ago';
     return new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  }
+  // Only Guardian image hosts, loaded lazily; hidden if it fails to load
+  function picture(src, cls) {
+    let ok = false; try { const h = new URL(src).hostname; ok = /(^|\.)guim\.co\.uk$/.test(h); } catch {}
+    const img = el('img', cls); if (!ok) return document.createTextNode('');
+    img.src = src; img.alt = ''; img.loading = 'lazy'; img.decoding = 'async';
+    img.onerror = () => img.remove();
+    return img;
   }
   function setStatus(t) { $('status').textContent = t || ''; }
   const saveRead = () => store.set('read', [...state.read].slice(-3000));
@@ -377,7 +395,7 @@
       }
       const p = new URLSearchParams({
         'api-key': state.key || 'test', 'page-size': PAGE_SIZE, 'page': page, 'order-by': 'newest',
-        'show-fields': 'headline,trailText,byline,body,wordcount', 'type': 'article'
+        'show-fields': 'headline,trailText,byline,body,wordcount,thumbnail', 'type': 'article'
       });
       if (t.type === 'section') p.set('section', t.id); else if (t.type === 'tag') p.set('tag', t.id); else p.set('q', t.q);
       // After the first load, only ask for articles from the day of the newest one we already have
@@ -399,7 +417,8 @@
         trail: htmlToText(x.fields && x.fields.trailText),
         byline: (x.fields && x.fields.byline) || '',
         words: (x.fields && +x.fields.wordcount) || 0,
-        body: (x.fields && x.fields.body) || ''
+        body: (x.fields && x.fields.body) || '',
+        thumb: (x.fields && x.fields.thumbnail) || ''
       })).filter(a => a.body);
       fresh.push(...items);
       // Fetch more pages only to fill the "keep" window (first load) or close a gap since last time
@@ -465,9 +484,13 @@
       meta.appendChild(document.createTextNode(a.section + ' · ' + (inRead && a.readAt ? 'read ' + ago(a.readAt) : ago(a.date)) +
         (a.words ? ' · ' + Math.max(1, Math.round(a.words / 230)) + ' min' : '')));
       if (isRead) meta.appendChild(el('span', 'badge', '✓ Read'));
-      li.appendChild(meta);
-      li.appendChild(el('p', 'headline', a.headline));
-      if (a.trail) li.appendChild(el('p', 'trail', a.trail));
+      const txt = el('div', 'txt');
+      txt.appendChild(meta);
+      txt.appendChild(el('p', 'headline', a.headline));
+      if (a.trail) txt.appendChild(el('p', 'trail', a.trail));
+      const row = el('div', 'item'); row.appendChild(txt);
+      if (a.thumb && (state.pics === 'list' || state.pics === 'both')) row.appendChild(picture(a.thumb, 'thumb'));
+      li.appendChild(row);
       li.onclick = () => openArticle(a, li);
       list.appendChild(li);
     });
@@ -488,6 +511,7 @@
     if (a.trail) art.appendChild(el('p', 'standfirst', a.trail));
     const when = new Date(a.date).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
     art.appendChild(el('div', 'byline', [a.byline, when].filter(Boolean).join(' · ')));
+    if (a.thumb && (state.pics === 'article' || state.pics === 'both')) art.appendChild(picture(a.thumb, 'lead'));
     const body = cleanBody(a.body); body.className = 'body';
     art.appendChild(body);
     art.appendChild(el('div', 'source', 'Source: The Guardian'));
@@ -682,6 +706,7 @@
 
     choices('layoutGrid', 'layout', [['comfortable', 'Comfortable'], ['compact', 'Compact'], ['cards', 'Cards']]);
     choices('trailGrid', 'trail', [[true, 'Show'], [false, 'Hide']]);
+    choices('picsGrid', 'pics', [['off', 'Off (text only)'], ['list', 'Headlines'], ['article', 'Articles'], ['both', 'Both']], () => render());
     choices('fontGrid', 'font', [['serif', 'Serif (newspaper)'], ['sans', 'Sans (modern)']]);
 
     const vg = $('voiceGrid'); vg.innerHTML = '';
