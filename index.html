@@ -103,6 +103,7 @@
   .lead.tall { max-height: 460px; }
   #list li.read .thumb { filter: grayscale(0.6); }
   .lead { display: block; width: 100%; max-height: 300px; object-fit: cover; border-radius: 10px; margin: 4px 0 14px; background: var(--chip); }
+  .note { font-size: 13px; color: var(--muted); background: var(--chip); padding: 10px 12px; border-radius: 10px; margin: 0 0 14px; }
   .source { font-size: 12px; color: var(--muted); margin-top: 28px; padding-top: 12px; border-top: 1px solid var(--line); }
 
   .settings { max-width: 680px; margin: 0 auto; padding: 16px 18px 80px; }
@@ -205,6 +206,24 @@
     <p class="hint" id="pointsLine"></p>
     <p class="hint">Polish news data by <a href="https://worldnewsapi.com" style="color:var(--accent)">World News API</a>. Their free plan asks for this credit.</p>
 
+    <h3>More sources (RSS, via your Worker)</h3>
+    <input type="text" id="workerInput" placeholder="Worker address, e.g. https://mynews.yourname.workers.dev" autocomplete="off" spellcheck="false">
+    <div class="row" style="margin-top:8px">
+      <input type="text" id="workerKeyInput" placeholder="Worker key" autocomplete="off" spellcheck="false">
+      <button class="btn" id="saveWorkerBtn">Save</button>
+    </div>
+    <div class="grid" style="margin-top:8px"><button class="btn ghost" id="testWorkerBtn">Test connection</button></div>
+    <p class="hint" id="workerStatus">Needed for these sources. Free Cloudflare account; setup steps are in the chat.</p>
+    <h4>Quick add</h4>
+    <div id="presetBox"></div>
+    <h4>Add any site</h4>
+    <div class="row">
+      <input type="text" id="rssInput" placeholder="Website or RSS address, e.g. tvn24.pl" autocomplete="off" spellcheck="false">
+      <button class="btn" id="addRssBtn">Add</button>
+    </div>
+    <p class="hint" id="rssStatus">The app finds the site's news feed automatically. Each source becomes a tab and is included in "All".</p>
+    <div class="grid" id="rssGrid" style="margin-top:10px"></div>
+
     <h3>Reading list</h3>
     <h4>Read articles in the feed</h4>
     <div class="grid" id="hideGrid"></div>
@@ -272,6 +291,16 @@
   ];
   const SECTION_LABEL = Object.fromEntries(SECTIONS);
   const WNA = 'https://api.worldnewsapi.com/search-news';
+  const READABILITY_URL = 'https://cdn.jsdelivr.net/npm/@mozilla/readability@0.5.0/Readability.js';
+  const RSS_PRESETS = [
+    ['UK', [['BBC News', 'https://feeds.bbci.co.uk/news/rss.xml'], ['BBC Business', 'https://feeds.bbci.co.uk/news/business/rss.xml'],
+            ['BBC Technology', 'https://feeds.bbci.co.uk/news/technology/rss.xml'], ['Sky News', 'https://feeds.skynews.com/feeds/rss/home.xml'],
+            ['The Independent', 'https://www.independent.co.uk'], ['The Conversation UK', 'https://theconversation.com/uk/articles.atom']]],
+    ['Polska', [['TVN24', 'https://tvn24.pl'], ['Polsat News', 'https://www.polsatnews.pl'], ['RMF24', 'https://www.rmf24.pl'],
+                ['Bankier.pl', 'https://www.bankier.pl'], ['Notes from Poland (EN)', 'https://notesfrompoland.com/feed/']]],
+    ['World', [['Al Jazeera', 'https://www.aljazeera.com/xml/rss/all.xml'], ['Global Voices', 'https://globalvoices.org/feed/'],
+               ['ProPublica', 'https://www.propublica.org/feeds/propublica/main']]]
+  ];
   const PL_TTL = 30 * 60 * 1000;     // Polish tabs refresh at most every 30 min (small free allowance)
   const PL_CATS = [['', 'Polska – wszystko'], ['politics', 'Polityka'], ['business', 'Biznes'], ['technology', 'Technologia'],
     ['science', 'Nauka'], ['sports', 'Sport'], ['health', 'Zdrowie'], ['culture', 'Kultura'], ['entertainment', 'Rozrywka'], ['environment', 'Środowisko']];
@@ -359,6 +388,8 @@
     rate: store.get('rate', 1),
     pics: store.get('pics', 'both'),
     wkey: store.get('wkey', ''),
+    worker: store.get('worker', ''),
+    workerKey: store.get('workerKey', ''),
     imgPos: store.get('imgPos', 'right'),
     imgSize: store.get('imgSize', 'm'),
     leadStyle: store.get('leadStyle', 'framed'),
@@ -369,10 +400,11 @@
     archive
   };
 
-  const topicKey = t => t.type === 'section' ? 's:' + t.id : t.type === 'tag' ? 't:' + t.id
+  const topicKey = t => t.type === 'section' ? 's:' + t.id : t.type === 'tag' ? 't:' + t.id : t.type === 'rss' ? 'r:' + t.url
     : t.type === 'pl' ? 'p:' + (t.cat || '') + ':' + (t.q || '').toLowerCase() : 'q:' + t.q.toLowerCase();
-  const topicLabel = t => t.type === 'section' ? (SECTION_LABEL[t.id] || t.id) : (t.type === 'tag' || t.type === 'pl') ? t.label : t.q;
+  const topicLabel = t => t.type === 'section' ? (SECTION_LABEL[t.id] || t.id) : (t.type === 'tag' || t.type === 'pl' || t.type === 'rss') ? t.label : t.q;
   const isPl = t => t.type === 'pl';
+  const isRss = t => t.type === 'rss';
 
   // Daily API call counter (resets at local midnight)
   const today = () => new Date().toLocaleDateString('en-CA');
@@ -410,7 +442,7 @@
   // Keep only plain text structure. Links are unwrapped to plain text; images, embeds,
   // videos and "related article" asides are dropped.
   const KEEP = new Set(['P','H2','H3','H4','UL','OL','LI','BLOCKQUOTE','STRONG','EM','B','I','BR']);
-  const DROP = new Set(['FIGURE','IMG','IFRAME','SCRIPT','STYLE','ASIDE','VIDEO','AUDIO','PICTURE','SVG','FORM','BUTTON','NOSCRIPT','TABLE']);
+  const DROP = new Set(['H1','FIGURE','IMG','IFRAME','SCRIPT','STYLE','ASIDE','VIDEO','AUDIO','PICTURE','SVG','FORM','BUTTON','NOSCRIPT','TABLE']);
   function cleanBody(html) {
     const src = new DOMParser().parseFromString(html || '', 'text/html').body;
     const out = document.createElement('div');
@@ -512,8 +544,125 @@
     return '';
   }
 
+  // ---------- RSS sources through the user's Cloudflare Worker ----------
+  async function viaWorker(url, ms = 15000) {
+    if (!state.worker || !state.workerKey) throw new Error('Set up your Worker in Settings → More sources');
+    const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), ms);
+    try {
+      const r = await fetch(state.worker.replace(/\/+$/, '') + '/?url=' + encodeURIComponent(url), { headers: { 'x-key': state.workerKey }, signal: ctl.signal });
+      if (r.status === 403) throw new Error('Worker key not accepted');
+      if (!r.ok) throw new Error('Site answered ' + r.status);
+      return await r.text();
+    } catch (e) {
+      if (e.name === 'AbortError') throw new Error('Site took too long to answer');
+      if (e instanceof TypeError) throw new Error('Could not reach your Worker — check its address');
+      throw e;
+    } finally { clearTimeout(tm); }
+  }
+  const firstTag = (n, name) => n.getElementsByTagName(name)[0];
+  const tagText = (n, name) => { const e = firstTag(n, name); return e ? e.textContent.trim() : ''; };
+  function parseFeed(xml) {
+    const doc = new DOMParser().parseFromString(xml, 'application/xml');
+    if (doc.getElementsByTagName('parsererror').length) return null;
+    let nodes = [...doc.getElementsByTagName('item')]; const atom = !nodes.length;
+    if (atom) nodes = [...doc.getElementsByTagName('entry')];
+    if (!nodes.length && !/^(rss|feed|rdf:RDF)$/i.test(doc.documentElement.nodeName)) return null;
+    const chan = firstTag(doc, 'channel') || doc.documentElement;
+    const lang = (tagText(chan, 'language') || doc.documentElement.getAttribute('xml:lang') || '').toLowerCase();
+    const items = nodes.map(n => {
+      let link = '';
+      if (atom) { const ls = [...n.getElementsByTagName('link')]; const l = ls.find(x => (x.getAttribute('rel') || 'alternate') === 'alternate') || ls[0]; link = l ? l.getAttribute('href') || '' : ''; }
+      else link = tagText(n, 'link') || tagText(n, 'guid');
+      const desc = tagText(n, 'description') || tagText(n, 'summary');
+      const content = tagText(n, 'content:encoded') || (atom ? tagText(n, 'content') : '');
+      let img = '';
+      for (const nm of ['media:content', 'media:thumbnail', 'enclosure']) {
+        for (const e of n.getElementsByTagName(nm)) {
+          const u = e.getAttribute('url'), ty = e.getAttribute('type') || '', md = e.getAttribute('medium') || '';
+          if (u && (nm !== 'enclosure' || ty.startsWith('image')) && (nm !== 'media:content' || !ty || ty.startsWith('image') || md === 'image')) { img = u; break; }
+        }
+        if (img) break;
+      }
+      if (!img) { const m = /<img[^>]+src=["']([^"']+)/i.exec(content || desc); if (m) img = m[1]; }
+      const d = Date.parse(tagText(n, 'pubDate') || tagText(n, 'dc:date') || tagText(n, 'published') || tagText(n, 'updated'));
+      return { title: htmlToText(tagText(n, 'title')), link, desc, content, img, date: isNaN(d) ? new Date().toISOString() : new Date(d).toISOString() };
+    }).filter(x => x.link && x.title);
+    return { title: tagText(chan, 'title'), lang, items };
+  }
+  // Accepts a feed address or a normal website (finds its feed)
+  async function resolveFeed(input) {
+    let url = input.trim(); if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
+    const text = await viaWorker(url);
+    const direct = parseFeed(text); if (direct && direct.items.length) return { url, feed: direct };
+    const doc = new DOMParser().parseFromString(text, 'text/html');
+    const cands = [...doc.querySelectorAll('link[rel~="alternate"][type*="rss"], link[rel~="alternate"][type*="atom"]')]
+      .map(l => { try { return new URL(l.getAttribute('href'), url).href; } catch { return null; } }).filter(Boolean);
+    const origin = new URL(url).origin;
+    for (const f of [...cands.slice(0, 3), ...['/feed', '/rss', '/rss.xml', '/feed.xml', '/atom.xml'].map(x => origin + x)]) {
+      try { const fd = parseFeed(await viaWorker(f)); if (fd && fd.items.length) return { url: f, feed: fd }; } catch {}
+    }
+    throw new Error('No news feed found on that site');
+  }
+  async function fetchRss(t, force) {
+    const ck = 'feed_' + topicKey(t);
+    const cached = await kv.get(ck);
+    const old = cached ? cached.items : [];
+    if (!force && cached && Date.now() - cached.at < FEED_TTL) return prune(old);
+    let feed;
+    try { feed = parseFeed(await viaWorker(t.url)); if (!feed) throw new Error('not a feed'); }
+    catch (e) { if (old.length) return prune(old); throw new Error(t.label + ': ' + e.message); }
+    const lang = (t.lang || feed.lang || 'en').slice(0, 2);
+    const oldMap = new Map(old.map(a => [a.id, a]));
+    const fresh = feed.items.map(x => {
+      const id = 'rss:' + x.link, prev = oldMap.get(id);
+      if (prev && prev.body) return prev;                       // keep full text already downloaded
+      const fullInFeed = htmlToText(x.content).length > 1500;    // some feeds include the whole article
+      return { id, date: x.date, section: t.label, headline: x.title, trail: htmlToText(x.desc).slice(0, 300),
+        byline: '', words: fullInFeed ? htmlToText(x.content).split(/\s+/).length : 0,
+        body: fullInFeed ? x.content : '', needsText: !fullInFeed, url: x.link, thumb: x.img, lang, credit: t.label };
+    });
+    return mergeSave(ck, fresh, old);
+  }
+  let rdP = null;
+  function loadReadability() {
+    if (window.Readability) return Promise.resolve(true);
+    return rdP || (rdP = new Promise(res => {
+      const sc = document.createElement('script'); sc.src = READABILITY_URL;
+      sc.onload = () => res(!!window.Readability); sc.onerror = () => { rdP = null; res(false); };
+      document.head.appendChild(sc);
+    }));
+  }
+  function simpleExtract(doc) {
+    let best = null, score = 0;
+    doc.querySelectorAll('article, main, [itemprop="articleBody"], .article-body, .entry-content, .post-content, div, section').forEach(c => {
+      const sc = [...c.querySelectorAll(':scope > p, :scope > div > p')].reduce((s, p) => s + p.textContent.trim().length, 0);
+      if (sc > score) { score = sc; best = c; }
+    });
+    return best ? best.innerHTML : '';
+  }
+  // Download the page and keep just the article text
+  async function getFullText(a) {
+    const html = await viaWorker(a.url, 20000);
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const base = doc.createElement('base'); base.href = a.url; doc.head.prepend(base);
+    const og = doc.querySelector('meta[property="og:image"]');
+    if (!a.thumb && og) a.thumb = og.getAttribute('content') || '';
+    let body = '';
+    if (await loadReadability()) { try { const r = new window.Readability(doc).parse(); if (r && r.content) body = r.content; } catch {} }
+    if (!body) body = simpleExtract(new DOMParser().parseFromString(html, 'text/html'));
+    const text = htmlToText(body);
+    if (text.length < 200) throw new Error('Could not find the article text on the page');
+    a.body = body; a.needsText = false; a.words = text.split(/\s+/).length; a.partial = text.length < 900;
+    // save back into the topic's cache so it's there offline next time
+    for (const t of state.topics.filter(isRss)) {
+      const ck = 'feed_' + topicKey(t); const c = await kv.get(ck);
+      if (c && c.items.some(x => x.id === a.id)) { c.items = c.items.map(x => x.id === a.id ? a : x); await kv.set(ck, c); }
+    }
+  }
+
   async function fetchTopic(t, force) {
     if (isPl(t)) return fetchPl(t, force);
+    if (isRss(t)) return fetchRss(t, force);
     const ck = 'feed_' + topicKey(t);
     const cached = await kv.get(ck);
     const old = cached ? cached.items : [];
@@ -636,27 +785,44 @@
     }
   }
 
-  function openArticle(a, li) {
+  async function openArticle(a, li) {
     stopSpeaking(); chunks = []; pos = 0;
-    const art = $('articleEl'); art.innerHTML = '';
+    const art = $('articleEl'); art.innerHTML = ''; art.dataset.id = a.id;
     art.appendChild(el('div', 'kicker', a.section));
     art.appendChild(el('h2', 'title', a.headline));
     if (a.trail) art.appendChild(el('p', 'standfirst', a.trail));
     const when = new Date(a.date).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
     art.appendChild(el('div', 'byline', [a.byline, when].filter(Boolean).join(' · ')));
-    if (a.thumb && (state.pics === 'article' || state.pics === 'both')) art.appendChild(picture(a.thumb, 'lead' + (state.leadStyle === 'framed' ? '' : ' ' + state.leadStyle)));
-    const body = cleanBody(a.body); body.className = 'body';
-    art.appendChild(body);
+    const leadBox = el('div'); art.appendChild(leadBox);
+    const bodyBox = el('div'); art.appendChild(bodyBox);
     art.appendChild(el('div', 'source', 'Source: ' + (a.credit || 'The Guardian')));
     art.setAttribute('lang', a.lang || 'en');
-    state.read.add(a.id); saveRead();
-    if (!state.archive.some(x => x.id === a.id)) {
+    const showLead = () => { leadBox.innerHTML = ''; if (a.thumb && (state.pics === 'article' || state.pics === 'both')) leadBox.appendChild(picture(a.thumb, 'lead' + (state.leadStyle === 'framed' ? '' : ' ' + state.leadStyle))); };
+    const showBody = () => {
+      bodyBox.innerHTML = '';
+      if (a.partial) bodyBox.appendChild(el('p', 'note', 'This may be only part of the article — the site may limit it to subscribers.'));
+      if (a.body) { const b = cleanBody(a.body); b.className = 'body'; bodyBox.appendChild(b); }
+      else { bodyBox.appendChild(el('p', 'note', 'Full text unavailable' + (a.fetchError ? ' (' + a.fetchError + ')' : '') + '. Showing the summary.'));
+             const b = el('div', 'body'); b.appendChild(el('p', null, a.trail || '')); bodyBox.appendChild(b); }
+    };
+    const archiveIt = () => {
+      state.archive = state.archive.filter(x => x.id !== a.id);
       state.archive.unshift(Object.assign({}, a, { readAt: new Date().toISOString() }));
       state.archive = state.archive.slice(0, ARCHIVE_MAX); kv.set('archive', state.archive);
-    }
+    };
+    state.read.add(a.id); saveRead();
     if (li && state.current !== 'read') { li.classList.add('read'); }
     openView('reader');
     $('reader').scrollTop = 0;
+    showLead();
+    if (a.needsText && !a.body) {
+      bodyBox.appendChild(el('p', 'note', 'Fetching the full article…'));
+      try { await getFullText(a); a.fetchError = ''; } catch (e) { a.fetchError = e.message; }
+      if (art.dataset.id !== a.id) return;   // user already opened something else
+      showLead();
+    }
+    showBody();
+    if (!state.archive.some(x => x.id === a.id) || a.body) archiveIt();
   }
 
   // ---------- Listening (text-to-speech) ----------
@@ -874,6 +1040,25 @@
       };
       vg.appendChild(b);
     });
+    $('workerInput').value = state.worker; $('workerKeyInput').value = state.workerKey;
+    const pb = $('presetBox'); pb.innerHTML = '';
+    RSS_PRESETS.forEach(([group, list]) => {
+      pb.appendChild(el('p', 'hint', group));
+      const g = el('div', 'grid'); g.style.margin = '6px 0 10px';
+      list.forEach(([name, url]) => {
+        const on = state.topics.some(t => isRss(t) && (t.preset === url || t.url === url));
+        const b = el('button', 'chip' + (on ? ' on' : ''), name);
+        b.onclick = () => on ? removeRss(t => t.preset === url || t.url === url) : addRss(url, name);
+        g.appendChild(b);
+      });
+      pb.appendChild(g);
+    });
+    const rg = $('rssGrid'); rg.innerHTML = '';
+    state.topics.filter(isRss).forEach(t => {
+      const b = el('button', 'chip on', t.label); b.appendChild(el('span', 'x', '✕'));
+      b.onclick = () => removeRss(x => x === t);
+      rg.appendChild(b);
+    });
     $('wkeyInput').value = state.wkey;
     const pcg = $('plCatGrid'); pcg.innerHTML = '';
     PL_CATS.forEach(([cat, label]) => {
@@ -927,6 +1112,36 @@
       });
     } catch (e) { box.textContent = 'Tag search failed (' + e.message + ')'; }
   }
+  $('saveWorkerBtn').onclick = () => {
+    state.worker = $('workerInput').value.trim(); state.workerKey = $('workerKeyInput').value.trim();
+    store.set('worker', state.worker); store.set('workerKey', state.workerKey);
+    $('saveWorkerBtn').textContent = 'Saved ✓'; setTimeout(() => $('saveWorkerBtn').textContent = 'Save', 1500);
+  };
+  $('testWorkerBtn').onclick = async () => {
+    $('workerStatus').textContent = 'Testing…';
+    try { const f = parseFeed(await viaWorker('https://feeds.bbci.co.uk/news/rss.xml')); $('workerStatus').textContent = f && f.items.length ? '✓ Worker works (' + f.items.length + ' BBC headlines fetched)' : 'Worker answered, but the test feed looked wrong'; }
+    catch (e) { $('workerStatus').textContent = '✗ ' + e.message; }
+  };
+  async function addRss(input, name) {
+    if (!input.trim()) return;
+    $('rssStatus').textContent = 'Looking for the news feed…';
+    try {
+      const { url, feed } = await resolveFeed(input);
+      if (state.topics.some(t => isRss(t) && t.url === url)) { $('rssStatus').textContent = 'Already added.'; return; }
+      const label = name || (feed.title || new URL(url).hostname.replace(/^www\./, '')).slice(0, 30);
+      state.topics.push({ type: 'rss', url, label, preset: name ? input : undefined, lang: (feed.lang || '').slice(0, 2) || undefined });
+      $('rssInput').value = ''; $('rssStatus').textContent = '✓ Added ' + label + ' (' + feed.items.length + ' articles in its feed)';
+      saveTopics();
+    } catch (e) { $('rssStatus').textContent = '✗ ' + e.message; }
+  }
+  async function removeRss(match) {
+    const gone = state.topics.filter(t => isRss(t) && match(t));
+    state.topics = state.topics.filter(t => !(isRss(t) && match(t)));
+    for (const t of gone) await kv.clear('feed_' + topicKey(t));
+    saveTopics();
+  }
+  $('addRssBtn').onclick = () => addRss($('rssInput').value);
+  $('rssInput').addEventListener('keydown', e => { if (e.key === 'Enter') addRss($('rssInput').value); });
   $('saveWkeyBtn').onclick = () => {
     state.wkey = $('wkeyInput').value.trim(); store.set('wkey', state.wkey);
     $('saveWkeyBtn').textContent = 'Saved ✓'; setTimeout(() => $('saveWkeyBtn').textContent = 'Save', 1500);
