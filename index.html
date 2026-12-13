@@ -88,8 +88,19 @@
   .player .speed { padding: 8px 12px; border-radius: 16px; background: var(--chip); font-size: 14px; font-weight: 600; }
   .item { display: flex; gap: 12px; align-items: flex-start; }
   .item .txt { flex: 1; min-width: 0; }
-  .thumb { flex: none; width: 92px; height: 92px; border-radius: 10px; object-fit: cover; background: var(--chip); }
-  body.compact .thumb { width: 60px; height: 60px; border-radius: 8px; }
+  :root { --thumb: 92px; --banner: 190px; }
+  body.size-s { --thumb: 68px; --banner: 140px; }
+  body.size-l { --thumb: 120px; --banner: 240px; }
+  .thumb { flex: none; width: var(--thumb); height: var(--thumb); border-radius: 10px; object-fit: cover; background: var(--chip); }
+  body.compact .thumb { width: calc(var(--thumb) * 0.7); height: calc(var(--thumb) * 0.7); border-radius: 8px; }
+  body.img-left .item { flex-direction: row-reverse; }
+  body.img-top .item, #list li.hero .item { flex-direction: column-reverse; gap: 10px; align-items: stretch; }
+  body.img-top .thumb, #list li.hero .thumb { width: 100%; height: var(--banner); border-radius: 12px; }
+  #list li.hero .thumb { height: calc(var(--banner) * 1.3); }
+  #list li.hero .headline { font-size: 21px; line-height: 1.25; }
+  body.cards.img-top #list li, body.cards #list li.hero { padding-top: 12px; }
+  .lead.edge { width: calc(100% + 40px); max-width: none; margin: 4px -20px 14px; border-radius: 0; max-height: 340px; }
+  .lead.tall { max-height: 460px; }
   #list li.read .thumb { filter: grayscale(0.6); }
   .lead { display: block; width: 100%; max-height: 300px; object-fit: cover; border-radius: 10px; margin: 4px 0 14px; background: var(--chip); }
   .source { font-size: 12px; color: var(--muted); margin-top: 28px; padding-top: 12px; border-top: 1px solid var(--line); }
@@ -214,6 +225,12 @@
     <h4>Pictures</h4>
     <div class="grid" id="picsGrid"></div>
     <p class="hint">The article's main photo, sent with the text, so no extra API calls. Each picture uses a little mobile data (around 30–60 KB).</p>
+    <h4>Picture position in the list</h4>
+    <div class="grid" id="imgPosGrid"></div>
+    <h4>Picture size in the list</h4>
+    <div class="grid" id="imgSizeGrid"></div>
+    <h4>Picture in articles</h4>
+    <div class="grid" id="leadGrid"></div>
     <h4>Article font</h4>
     <div class="grid" id="fontGrid"></div>
 
@@ -318,6 +335,7 @@
 
   // Tidy up storage from earlier versions of the app
   try { Object.keys(localStorage).filter(x => x.startsWith('mn_feed_')).forEach(x => localStorage.removeItem(x)); } catch {}
+  if (store.get('cachev', 1) < 2) { await kv.clear('feed_s:'); await kv.clear('feed_t:'); await kv.clear('feed_q:'); store.set('cachev', 2); }
   let archive = (await kv.get('archive')) || [];
   const oldArchive = store.get('archive', null);
   if (oldArchive) { archive = oldArchive.concat(archive.filter(a => !oldArchive.some(o => o.id === a.id))); await kv.set('archive', archive); store.del('archive'); }
@@ -341,6 +359,9 @@
     rate: store.get('rate', 1),
     pics: store.get('pics', 'both'),
     wkey: store.get('wkey', ''),
+    imgPos: store.get('imgPos', 'right'),
+    imgSize: store.get('imgSize', 'm'),
+    leadStyle: store.get('leadStyle', 'framed'),
     wbudget: store.get('wbudget', 45),
     voicePl: store.get('voicePl', ''),
     read: new Set(store.get('read', [])),
@@ -474,6 +495,23 @@
     return merged;
   }
 
+  // The Guardian can deliver the main picture in three places; try each
+  function guardianImage(x) {
+    const els = (x.elements || []).filter(e => e.type === 'image' && (e.assets || []).length);
+    const el0 = els.find(e => e.relation === 'main') || els.find(e => e.relation === 'thumbnail') || els[0];
+    if (el0) {
+      const assets = el0.assets.filter(a => a.file && !(a.typeData && a.typeData.isMaster));
+      const w = a => +((a.typeData && a.typeData.width) || 0);
+      const good = assets.filter(a => w(a) && w(a) <= 1000).sort((a, b) => w(b) - w(a))[0]
+        || assets.sort((a, b) => w(a) - w(b))[0];
+      if (good) return good.file;
+    }
+    const f = x.fields || {};
+    if (f.thumbnail) return f.thumbnail;
+    if (f.main) { const m = /<img[^>]+src="([^"]+)"/i.exec(f.main); if (m) return m[1].replace(/&amp;/g, '&'); }
+    return '';
+  }
+
   async function fetchTopic(t, force) {
     if (isPl(t)) return fetchPl(t, force);
     const ck = 'feed_' + topicKey(t);
@@ -492,7 +530,7 @@
       }
       const p = new URLSearchParams({
         'api-key': state.key || 'test', 'page-size': PAGE_SIZE, 'page': page, 'order-by': 'newest',
-        'show-fields': 'headline,trailText,byline,body,wordcount,thumbnail', 'type': 'article'
+        'show-fields': 'headline,trailText,byline,body,wordcount,thumbnail,main', 'show-elements': 'image', 'type': 'article'
       });
       if (t.type === 'section') p.set('section', t.id); else if (t.type === 'tag') p.set('tag', t.id); else p.set('q', t.q);
       // After the first load, only ask for articles from the day of the newest one we already have
@@ -515,7 +553,7 @@
         byline: (x.fields && x.fields.byline) || '',
         words: (x.fields && +x.fields.wordcount) || 0,
         body: (x.fields && x.fields.body) || '',
-        thumb: (x.fields && x.fields.thumbnail) || '', lang: 'en'
+        thumb: guardianImage(x), lang: 'en'
       })).filter(a => a.body);
       fresh.push(...items);
       // Fetch more pages only to fill the "keep" window (first load) or close a gap since last time
@@ -570,9 +608,10 @@
   function render() {
     const list = $('list'); list.innerHTML = '';
     const inRead = state.current === 'read';
+    const firstWithPic = shown.find(a => a.thumb);
     shown.forEach(a => {
       const isRead = !inRead && state.read.has(a.id);
-      const li = el('li', isRead ? 'read' : '');
+      const li = el('li', (isRead ? 'read' : '') + (state.imgPos === 'hero' && a === firstWithPic ? ' hero' : ''));
       const meta = el('div', 'meta');
       if (!inRead && !isRead) meta.appendChild(el('span', 'dot'));
       meta.appendChild(document.createTextNode(a.section + ' · ' + (inRead && a.readAt ? 'read ' + ago(a.readAt) : ago(a.date)) +
@@ -605,7 +644,7 @@
     if (a.trail) art.appendChild(el('p', 'standfirst', a.trail));
     const when = new Date(a.date).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
     art.appendChild(el('div', 'byline', [a.byline, when].filter(Boolean).join(' · ')));
-    if (a.thumb && (state.pics === 'article' || state.pics === 'both')) art.appendChild(picture(a.thumb, 'lead'));
+    if (a.thumb && (state.pics === 'article' || state.pics === 'both')) art.appendChild(picture(a.thumb, 'lead' + (state.leadStyle === 'framed' ? '' : ' ' + state.leadStyle)));
     const body = cleanBody(a.body); body.className = 'body';
     art.appendChild(body);
     art.appendChild(el('div', 'source', 'Source: ' + (a.credit || 'The Guardian')));
@@ -744,6 +783,9 @@
     document.body.classList.toggle('cards', state.layout === 'cards');
     document.body.classList.toggle('no-trail', !state.trail);
     document.body.classList.toggle('sans', state.font === 'sans');
+    ['img-left', 'img-top', 'size-s', 'size-l'].forEach(c => document.body.classList.remove(c));
+    if (state.imgPos === 'left' || state.imgPos === 'top') document.body.classList.add('img-' + state.imgPos);
+    if (state.imgSize !== 'm') document.body.classList.add('size-' + state.imgSize);
   }
   if (darkMQ.addEventListener) darkMQ.addEventListener('change', applyLook);
   $('smallerBtn').onclick = () => { state.size = Math.max(14, state.size - 1); store.set('size', state.size); applyLook(); };
@@ -805,6 +847,9 @@
     choices('layoutGrid', 'layout', [['comfortable', 'Comfortable'], ['compact', 'Compact'], ['cards', 'Cards']]);
     choices('trailGrid', 'trail', [[true, 'Show'], [false, 'Hide']]);
     choices('picsGrid', 'pics', [['off', 'Off (text only)'], ['list', 'Headlines'], ['article', 'Articles'], ['both', 'Both']], () => render());
+    choices('imgPosGrid', 'imgPos', [['right', 'Right'], ['left', 'Left'], ['top', 'Large, above headline'], ['hero', 'Big first story, rest small']], () => render());
+    choices('imgSizeGrid', 'imgSize', [['s', 'Small'], ['m', 'Medium'], ['l', 'Large']]);
+    choices('leadGrid', 'leadStyle', [['framed', 'Framed'], ['edge', 'Edge to edge'], ['tall', 'Tall (less cropping)']]);
     choices('fontGrid', 'font', [['serif', 'Serif (newspaper)'], ['sans', 'Sans (modern)']]);
 
     const pg2 = $('voicePlGrid'); pg2.innerHTML = '';
