@@ -77,6 +77,15 @@
   .body blockquote { margin: 1em 0; padding-left: 14px; border-left: 3px solid var(--accent); color: var(--muted); }
   .body ul, .body ol { padding-left: 1.3em; }
   .body li { margin-bottom: 0.4em; }
+  .speaking { background: color-mix(in srgb, var(--accent) 20%, transparent); border-radius: 6px;
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 20%, transparent); }
+  .player { position: sticky; bottom: 0; display: none; align-items: center; gap: 6px; z-index: 3;
+    padding: 10px 12px calc(env(safe-area-inset-bottom) + 10px); background: var(--surface); border-top: 1px solid var(--line); }
+  .player.on { display: flex; }
+  .player .pbtn { width: 46px; height: 46px; border-radius: 23px; background: var(--accent); color: var(--bg); font-size: 18px; flex: none; }
+  .player .pbtn.ghost { background: var(--chip); color: var(--text); }
+  .player .pinfo { flex: 1; font-size: 13px; color: var(--muted); }
+  .player .speed { padding: 8px 12px; border-radius: 16px; background: var(--chip); font-size: 14px; font-weight: 600; }
   .source { font-size: 12px; color: var(--muted); margin-top: 28px; padding-top: 12px; border-top: 1px solid var(--line); }
 
   .settings { max-width: 680px; margin: 0 auto; padding: 16px 18px 80px; }
@@ -114,10 +123,17 @@
   <div class="view-bar">
     <button class="icon-btn" data-back aria-label="Back">←</button>
     <span class="spacer"></span>
+    <button class="icon-btn" id="listenBtn" aria-label="Listen">🔊</button>
     <button class="icon-btn" id="smallerBtn" aria-label="Smaller text" style="font-size:15px">A−</button>
     <button class="icon-btn" id="biggerBtn" aria-label="Larger text" style="font-size:19px">A+</button>
   </div>
   <article id="articleEl"></article>
+  <div class="player" id="player">
+    <button class="pbtn" id="playBtn" aria-label="Play or pause">⏸</button>
+    <button class="pbtn ghost" id="stopBtn" aria-label="Stop">■</button>
+    <span class="pinfo" id="pinfo"></span>
+    <button class="speed" id="speedBtn">1×</button>
+  </div>
 </section>
 
 <!-- Settings -->
@@ -173,6 +189,11 @@
     <div class="grid" id="trailGrid"></div>
     <h4>Article font</h4>
     <div class="grid" id="fontGrid"></div>
+
+    <h3>Listening</h3>
+    <h4>Voice</h4>
+    <div class="grid" id="voiceGrid"></div>
+    <p class="hint">Voices come from your phone. For more or better ones: Android Settings → General management → Text-to-speech, then pick Samsung or Google as the engine and download voices there. Tap a paragraph while listening to jump to it.</p>
 
     <h3>Data</h3>
     <h4>Daily call budget</h4>
@@ -283,6 +304,8 @@
     hideRead: store.get('hideRead', true),
     keepDays: store.get('keepDays', 3),
     budget: store.get('budget', 400),
+    voice: store.get('voice', ''),
+    rate: store.get('rate', 1),
     read: new Set(store.get('read', [])),
     current: store.get('current', 'all'),
     archive
@@ -458,6 +481,7 @@
   }
 
   function openArticle(a, li) {
+    stopSpeaking(); chunks = []; pos = 0;
     const art = $('articleEl'); art.innerHTML = '';
     art.appendChild(el('div', 'kicker', a.section));
     art.appendChild(el('h2', 'title', a.headline));
@@ -477,6 +501,98 @@
     $('reader').scrollTop = 0;
   }
 
+  // ---------- Listening (text-to-speech) ----------
+  const synth = window.speechSynthesis;
+  const RATES = [0.8, 0.9, 1, 1.15, 1.3, 1.5];
+  let chunks = [], pos = 0, playing = false, speakToken = 0, wakeLock = null;
+  const englishVoices = () => (synth ? synth.getVoices() : []).filter(v => /^en/i.test(v.lang));
+  function pickVoice() {
+    const vs = englishVoices();
+    return vs.find(v => v.voiceURI === state.voice) || vs.find(v => /en[-_]GB/i.test(v.lang)) || vs[0] || null;
+  }
+  // Break the article into speakable pieces, each tied to the element to highlight
+  function buildChunks() {
+    const art = $('articleEl'); const out = [];
+    const push = (elm, text) => {
+      text = text.replace(/\s+/g, ' ').trim(); if (!text) return;
+      if (text.length <= 240) { out.push({ elm, text }); return; }
+      // long paragraphs: split into sentences, grouped up to ~240 chars (Android cuts very long utterances)
+      let buf = '';
+      (text.match(/[^.!?]+[.!?]+["'’”)]*\s*|[^.!?]+$/g) || [text]).forEach(sn => {
+        if ((buf + sn).length > 240 && buf) { out.push({ elm, text: buf.trim() }); buf = ''; }
+        buf += sn;
+      });
+      if (buf.trim()) out.push({ elm, text: buf.trim() });
+    };
+    push(art.querySelector('h2.title'), art.querySelector('h2.title').textContent + '.');
+    const sf = art.querySelector('.standfirst'); if (sf) push(sf, sf.textContent);
+    art.querySelectorAll('.body p, .body h2, .body h3, .body h4, .body li, .body blockquote').forEach(e => {
+      if (e.closest('blockquote') && e.tagName !== 'BLOCKQUOTE') return;
+      push(e, e.textContent);
+    });
+    return out;
+  }
+  function highlight() {
+    document.querySelectorAll('.speaking').forEach(e => e.classList.remove('speaking'));
+    const c = chunks[pos]; if (!c || !playing) return;
+    c.elm.classList.add('speaking');
+    c.elm.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }
+  function updatePlayer() {
+    $('playBtn').textContent = playing ? '⏸' : '▶';
+    $('pinfo').textContent = chunks.length ? 'Part ' + Math.min(pos + 1, chunks.length) + ' of ' + chunks.length : '';
+    $('speedBtn').textContent = state.rate + '×';
+  }
+  async function keepAwake(on) {
+    try {
+      if (on && !wakeLock && navigator.wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => wakeLock = null); }
+      if (!on && wakeLock) { await wakeLock.release(); wakeLock = null; }
+    } catch {}
+  }
+  function speakFrom(i) {
+    if (!synth) return;
+    const token = ++speakToken;
+    synth.cancel();
+    pos = i; playing = true; keepAwake(true);
+    const step = () => {
+      if (token !== speakToken) return;
+      if (pos >= chunks.length) { stopSpeaking(true); return; }
+      highlight(); updatePlayer();
+      const u = new SpeechSynthesisUtterance(chunks[pos].text);
+      const v = pickVoice(); if (v) { u.voice = v; u.lang = v.lang; } else u.lang = 'en-GB';
+      u.rate = state.rate;
+      u.onend = () => { if (token !== speakToken) return; pos++; step(); };
+      u.onerror = e => { if (token !== speakToken || e.error === 'interrupted' || e.error === 'canceled') return; pos++; step(); };
+      synth.speak(u);
+    };
+    step();
+  }
+  function pauseSpeaking() { speakToken++; playing = false; if (synth) synth.cancel(); keepAwake(false); highlight(); updatePlayer(); }
+  function stopSpeaking(finished) {
+    speakToken++; playing = false; if (synth) synth.cancel(); keepAwake(false);
+    document.querySelectorAll('.speaking').forEach(e => e.classList.remove('speaking'));
+    $('player').classList.remove('on');
+    if (finished === true) pos = 0;
+  }
+  $('listenBtn').onclick = () => {
+    if (!synth) { alertBox('Text-to-speech is not available in this browser.'); return; }
+    chunks = buildChunks(); $('player').classList.add('on'); speakFrom(0);
+  };
+  $('playBtn').onclick = () => playing ? pauseSpeaking() : speakFrom(pos);
+  $('stopBtn').onclick = () => stopSpeaking();
+  $('speedBtn').onclick = () => {
+    state.rate = RATES[(RATES.indexOf(state.rate) + 1) % RATES.length]; store.set('rate', state.rate);
+    updatePlayer(); if (playing) speakFrom(pos);   // restart current part at the new speed
+  };
+  // Tap a paragraph while the player is open to jump there
+  $('articleEl').addEventListener('click', e => {
+    if (!$('player').classList.contains('on')) return;
+    const i = chunks.findIndex(c => c.elm === e.target || c.elm.contains(e.target));
+    if (i >= 0) speakFrom(i);
+  });
+  function alertBox(msg) { $('pinfo').textContent = msg; $('player').classList.add('on'); }
+  if (synth && 'onvoiceschanged' in synth) synth.onvoiceschanged = () => { if ($('settings').classList.contains('open')) renderSettings(); };
+
   // ---------- Views & Android back button ----------
   function openView(id) {
     document.querySelectorAll('.view.open').forEach(v => v.classList.remove('open'));
@@ -488,7 +604,7 @@
     document.querySelectorAll('.view.open').forEach(v => v.classList.remove('open'));
     document.body.style.overflow = '';
   }
-  window.addEventListener('popstate', () => { closeViews(); renderTabs(); load(false); });
+  window.addEventListener('popstate', () => { stopSpeaking(); closeViews(); renderTabs(); load(false); });
   document.querySelectorAll('[data-back]').forEach(b => b.onclick = () => history.back());
 
   // ---------- Look ----------
@@ -568,6 +684,17 @@
     choices('trailGrid', 'trail', [[true, 'Show'], [false, 'Hide']]);
     choices('fontGrid', 'font', [['serif', 'Serif (newspaper)'], ['sans', 'Sans (modern)']]);
 
+    const vg = $('voiceGrid'); vg.innerHTML = '';
+    const vs = englishVoices(); const cur = pickVoice();
+    if (!vs.length) vg.appendChild(el('p', 'hint', 'No English voices found yet — they can take a moment to load.'));
+    vs.forEach(v => {
+      const b = el('button', 'chip' + (cur && v.voiceURI === cur.voiceURI ? ' on' : ''), v.name.replace(/^(Google|Samsung|Microsoft)\s*/i, '') + ' · ' + v.lang);
+      b.onclick = () => {
+        state.voice = v.voiceURI; store.set('voice', v.voiceURI); renderSettings();
+        if (synth) { synth.cancel(); const u = new SpeechSynthesisUtterance('This is how I sound.'); u.voice = v; u.lang = v.lang; u.rate = state.rate; synth.speak(u); }
+      };
+      vg.appendChild(b);
+    });
     choices('budgetGrid', 'budget', [[200, '200'], [400, '400'], [1000, '1,000'], [4000, '4,000']]);
     $('callsLine').textContent = 'API calls today: ' + callsToday() + ' of ' + state.budget;
   }
