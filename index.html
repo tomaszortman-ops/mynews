@@ -176,6 +176,24 @@
     <div class="grid" id="tagGrid" style="margin-top:10px"></div>
     <p class="hint">Tags are the Guardian's own subject labels, more precise than keywords. Find one, tap it to add it as a tab; tap an added tag to remove it. Each search uses one API call.</p>
 
+    <h3>Polish news (World News API)</h3>
+    <div class="row">
+      <input type="text" id="wkeyInput" placeholder="Paste your World News API key" autocomplete="off" spellcheck="false">
+      <button class="btn" id="saveWkeyBtn">Save</button>
+    </div>
+    <p class="hint">Free key: worldnewsapi.com (50 points a day; each refresh of a Polish tab costs about 1.5). Polish tabs have their own tabs and are not mixed into "All".</p>
+    <h4>Polish tabs</h4>
+    <div class="grid" id="plCatGrid"></div>
+    <div class="row" style="margin-top:10px">
+      <input type="text" id="plKwInput" placeholder="Polish keyword, e.g. inflacja, Kraków" autocomplete="off">
+      <button class="btn" id="addPlKwBtn">Add</button>
+    </div>
+    <div class="grid" id="plKwGrid" style="margin-top:10px"></div>
+    <h4>Daily points budget</h4>
+    <div class="grid" id="wbudgetGrid"></div>
+    <p class="hint" id="pointsLine"></p>
+    <p class="hint">Polish news data by <a href="https://worldnewsapi.com" style="color:var(--accent)">World News API</a>. Their free plan asks for this credit.</p>
+
     <h3>Reading list</h3>
     <h4>Read articles in the feed</h4>
     <div class="grid" id="hideGrid"></div>
@@ -200,8 +218,10 @@
     <div class="grid" id="fontGrid"></div>
 
     <h3>Listening</h3>
-    <h4>Voice</h4>
+    <h4>English voice</h4>
     <div class="grid" id="voiceGrid"></div>
+    <h4>Polish voice</h4>
+    <div class="grid" id="voicePlGrid"></div>
     <p class="hint">Voices come from your phone. For more or better ones: Android Settings → General management → Text-to-speech, then pick Samsung or Google as the engine and download voices there. Tap a paragraph while listening to jump to it.</p>
 
     <h3>Data</h3>
@@ -234,6 +254,10 @@
     ['education','Education'], ['media','Media'], ['law','Law']
   ];
   const SECTION_LABEL = Object.fromEntries(SECTIONS);
+  const WNA = 'https://api.worldnewsapi.com/search-news';
+  const PL_TTL = 30 * 60 * 1000;     // Polish tabs refresh at most every 30 min (small free allowance)
+  const PL_CATS = [['', 'Polska – wszystko'], ['politics', 'Polityka'], ['business', 'Biznes'], ['technology', 'Technologia'],
+    ['science', 'Nauka'], ['sports', 'Sport'], ['health', 'Zdrowie'], ['culture', 'Kultura'], ['entertainment', 'Rozrywka'], ['environment', 'Środowisko']];
 
   // Colour palettes: each has a light and a dark version (Midnight is dark only, true black for OLED screens)
   const PALETTES = {
@@ -316,19 +340,28 @@
     voice: store.get('voice', ''),
     rate: store.get('rate', 1),
     pics: store.get('pics', 'both'),
+    wkey: store.get('wkey', ''),
+    wbudget: store.get('wbudget', 45),
+    voicePl: store.get('voicePl', ''),
     read: new Set(store.get('read', [])),
     current: store.get('current', 'all'),
     archive
   };
 
-  const topicKey = t => t.type === 'section' ? 's:' + t.id : t.type === 'tag' ? 't:' + t.id : 'q:' + t.q.toLowerCase();
-  const topicLabel = t => t.type === 'section' ? (SECTION_LABEL[t.id] || t.id) : t.type === 'tag' ? t.label : t.q;
+  const topicKey = t => t.type === 'section' ? 's:' + t.id : t.type === 'tag' ? 't:' + t.id
+    : t.type === 'pl' ? 'p:' + (t.cat || '') + ':' + (t.q || '').toLowerCase() : 'q:' + t.q.toLowerCase();
+  const topicLabel = t => t.type === 'section' ? (SECTION_LABEL[t.id] || t.id) : (t.type === 'tag' || t.type === 'pl') ? t.label : t.q;
+  const isPl = t => t.type === 'pl';
 
   // Daily API call counter (resets at local midnight)
   const today = () => new Date().toLocaleDateString('en-CA');
   function countCall() { const c = store.get('calls', { day: today(), n: 0 }); if (c.day !== today()) { c.day = today(); c.n = 0; } c.n++; store.set('calls', c); }
   function callsToday() { const c = store.get('calls', { day: today(), n: 0 }); return c.day === today() ? c.n : 0; }
   const callsLeft = () => state.budget - callsToday();
+  // World News API points (1 per search + 0.01 per article returned)
+  function addPoints(n) { const c = store.get('wpoints', { day: today(), n: 0 }); if (c.day !== today()) { c.day = today(); c.n = 0; } c.n = Math.round((c.n + n) * 100) / 100; store.set('wpoints', c); }
+  function pointsToday() { const c = store.get('wpoints', { day: today(), n: 0 }); return c.day === today() ? c.n : 0; }
+  const pointsLeft = () => state.wbudget - pointsToday();
 
   // ---------- Helpers ----------
   const $ = id => document.getElementById(id);
@@ -342,9 +375,9 @@
     const d = Math.round(h / 24); if (d < 7) return d + 'd ago';
     return new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
   }
-  // Only Guardian image hosts, loaded lazily; hidden if it fails to load
+  // https images only, loaded lazily; hidden if it fails to load
   function picture(src, cls) {
-    let ok = false; try { const h = new URL(src).hostname; ok = /(^|\.)guim\.co\.uk$/.test(h); } catch {}
+    let ok = false; try { ok = new URL(src).protocol === 'https:'; } catch {}
     const img = el('img', cls); if (!ok) return document.createTextNode('');
     img.src = src; img.alt = ''; img.loading = 'lazy'; img.decoding = 'async';
     img.onerror = () => img.remove();
@@ -378,7 +411,71 @@
   const keepCutoff = () => Date.now() - state.keepDays * 86400000;
   const prune = items => items.filter(a => Date.parse(a.date) >= keepCutoff()).slice(0, PER_TOPIC_MAX);
 
+  const escHtml = t => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const textToHtml = t => String(t || '').split(/\n\s*\n|\n/).map(x => x.trim()).filter(Boolean).map(x => '<p>' + escHtml(x) + '</p>').join('');
+  const wnaDate = d => d.toISOString().slice(0, 19).replace('T', ' ');
+  const hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return 'Polska'; } };
+
+  async function fetchPl(t, force) {
+    const ck = 'feed_' + topicKey(t);
+    const cached = await kv.get(ck);
+    const old = cached ? cached.items : [];
+    if (!force && cached && Date.now() - cached.at < PL_TTL) return prune(old);
+    if (!state.wkey) { if (old.length) return prune(old); throw new Error('Add your World News API key in Settings for Polish news'); }
+    const NUM = 50, COST = 1 + NUM * 0.01;
+    const since = old.length ? new Date(Date.parse(old[0].date) + 1000) : new Date(keepCutoff());
+    const fresh = [];
+    for (let page = 0; page < 2; page++) {
+      if (pointsLeft() < COST || (page > 0 && pointsLeft() < state.wbudget * 0.3)) {
+        if (page > 0) break;
+        if (old.length) return prune(old);
+        throw new Error('Polish news: daily points budget reached — showing saved articles');
+      }
+      const p = new URLSearchParams({
+        'api-key': state.wkey, 'source-country': 'pl', 'language': 'pl', 'number': NUM, 'offset': page * NUM,
+        'sort': 'publish-time', 'sort-direction': 'DESC', 'earliest-publish-date': wnaDate(since)
+      });
+      if (t.cat) p.set('categories', t.cat);
+      if (t.q) p.set('text', t.q);
+      let res;
+      try { res = await fetch(WNA + '?' + p); }
+      catch (e) { if (page > 0) break; if (old.length) return prune(old); throw new Error('Polish news: could not reach World News API (no connection, or the browser blocked it)'); }
+      if (!res.ok) {
+        addPoints(1);
+        if (page > 0) break;
+        if (old.length) return prune(old);
+        if (res.status === 401 || res.status === 403) throw new Error('World News API key not accepted — check it in Settings');
+        if (res.status === 402 || res.status === 429) throw new Error('World News API daily points used up — try again tomorrow');
+        throw new Error('World News API error ' + res.status);
+      }
+      const r = await res.json();
+      const list = r.news || [];
+      addPoints(1 + list.length * 0.01);
+      list.forEach(x => {
+        if (!x.text) return;
+        const src = hostOf(x.url);
+        fresh.push({
+          id: 'wna:' + x.id, date: String(x.publish_date || '').replace(' ', 'T') + 'Z',
+          section: src + (x.category ? ' · ' + x.category : ''), headline: x.title || '',
+          trail: (x.summary || '').trim(), byline: x.author || (x.authors || []).join(', '),
+          words: x.text.split(/\s+/).length, body: textToHtml(x.text), thumb: x.image || '',
+          lang: 'pl', credit: src + ' · data: World News API'
+        });
+      });
+      if (!(r.available > (page + 1) * NUM) || list.length < NUM) break;
+    }
+    return mergeSave(ck, fresh, old);
+  }
+  async function mergeSave(ck, fresh, old) {
+    const byId = new Map();
+    [...fresh, ...old].forEach(a => { if (!byId.has(a.id)) byId.set(a.id, a); });
+    const merged = prune([...byId.values()].sort((a, b) => b.date.localeCompare(a.date)));
+    await kv.set(ck, { at: Date.now(), items: merged });
+    return merged;
+  }
+
   async function fetchTopic(t, force) {
+    if (isPl(t)) return fetchPl(t, force);
     const ck = 'feed_' + topicKey(t);
     const cached = await kv.get(ck);
     const old = cached ? cached.items : [];
@@ -418,7 +515,7 @@
         byline: (x.fields && x.fields.byline) || '',
         words: (x.fields && +x.fields.wordcount) || 0,
         body: (x.fields && x.fields.body) || '',
-        thumb: (x.fields && x.fields.thumbnail) || ''
+        thumb: (x.fields && x.fields.thumbnail) || '', lang: 'en'
       })).filter(a => a.body);
       fresh.push(...items);
       // Fetch more pages only to fill the "keep" window (first load) or close a gap since last time
@@ -426,11 +523,7 @@
       const oldest = items[items.length - 1].date;
       if ((newestOld && oldest <= newestOld) || Date.parse(oldest) < keepCutoff()) break;
     }
-    const byId = new Map();
-    [...fresh, ...old].forEach(a => { if (!byId.has(a.id)) byId.set(a.id, a); });
-    const merged = prune([...byId.values()].sort((a, b) => b.date.localeCompare(a.date)));
-    await kv.set(ck, { at: Date.now(), items: merged });
-    return merged;
+    return mergeSave(ck, fresh, old);
   }
 
   let shown = [];
@@ -442,7 +535,7 @@
       setStatus(shown.length ? '' : 'Articles you open will be kept here (no API calls needed)');
       return;
     }
-    const topics = state.current === 'all' ? state.topics : state.topics.filter(t => topicKey(t) === state.current);
+    const topics = state.current === 'all' ? state.topics.filter(t => !isPl(t)) : state.topics.filter(t => topicKey(t) === state.current);
     if (!topics.length) { $('list').innerHTML = ''; setStatus('No topics yet — add some in Settings ⚙'); return; }
     setStatus('Loading…');
     const results = await Promise.allSettled(topics.map(t => fetchTopic(t, force)));
@@ -462,7 +555,8 @@
   // ---------- Rendering ----------
   function renderTabs() {
     const tabs = $('tabs'); tabs.innerHTML = '';
-    const all = [{ k: 'all', label: 'All' }, ...state.topics.map(t => ({ k: topicKey(t), label: topicLabel(t) })), { k: 'read', label: 'Read', n: state.archive.length }];
+    const all = [{ k: 'all', label: 'All' }, ...state.topics.filter(t => !isPl(t)).map(t => ({ k: topicKey(t), label: topicLabel(t) })),
+      ...state.topics.filter(isPl).map(t => ({ k: topicKey(t), label: '🇵🇱 ' + topicLabel(t) })), { k: 'read', label: 'Read', n: state.archive.length }];
     if (!all.some(x => x.k === state.current)) state.current = 'all';
     all.forEach(x => {
       const b = el('button', 'chip' + (x.k === state.current ? ' on' : ''), x.label);
@@ -514,7 +608,8 @@
     if (a.thumb && (state.pics === 'article' || state.pics === 'both')) art.appendChild(picture(a.thumb, 'lead'));
     const body = cleanBody(a.body); body.className = 'body';
     art.appendChild(body);
-    art.appendChild(el('div', 'source', 'Source: The Guardian'));
+    art.appendChild(el('div', 'source', 'Source: ' + (a.credit || 'The Guardian')));
+    art.setAttribute('lang', a.lang || 'en');
     state.read.add(a.id); saveRead();
     if (!state.archive.some(x => x.id === a.id)) {
       state.archive.unshift(Object.assign({}, a, { readAt: new Date().toISOString() }));
@@ -529,8 +624,10 @@
   const synth = window.speechSynthesis;
   const RATES = [0.8, 0.9, 1, 1.15, 1.3, 1.5];
   let chunks = [], pos = 0, playing = false, speakToken = 0, wakeLock = null;
-  const englishVoices = () => (synth ? synth.getVoices() : []).filter(v => /^en/i.test(v.lang));
-  function pickVoice() {
+  const voicesFor = lang => (synth ? synth.getVoices() : []).filter(v => v.lang.toLowerCase().startsWith(lang));
+  const englishVoices = () => voicesFor('en');
+  function pickVoice(lang) {
+    if (lang === 'pl') { const vs = voicesFor('pl'); return vs.find(v => v.voiceURI === state.voicePl) || vs[0] || null; }
     const vs = englishVoices();
     return vs.find(v => v.voiceURI === state.voice) || vs.find(v => /en[-_]GB/i.test(v.lang)) || vs[0] || null;
   }
@@ -583,7 +680,8 @@
       if (pos >= chunks.length) { stopSpeaking(true); return; }
       highlight(); updatePlayer();
       const u = new SpeechSynthesisUtterance(chunks[pos].text);
-      const v = pickVoice(); if (v) { u.voice = v; u.lang = v.lang; } else u.lang = 'en-GB';
+      const lang = $('articleEl').getAttribute('lang') || 'en';
+      const v = pickVoice(lang); if (v) { u.voice = v; u.lang = v.lang; } else u.lang = lang === 'pl' ? 'pl-PL' : 'en-GB';
       u.rate = state.rate;
       u.onend = () => { if (token !== speakToken) return; pos++; step(); };
       u.onerror = e => { if (token !== speakToken || e.error === 'interrupted' || e.error === 'canceled') return; pos++; step(); };
@@ -709,8 +807,19 @@
     choices('picsGrid', 'pics', [['off', 'Off (text only)'], ['list', 'Headlines'], ['article', 'Articles'], ['both', 'Both']], () => render());
     choices('fontGrid', 'font', [['serif', 'Serif (newspaper)'], ['sans', 'Sans (modern)']]);
 
+    const pg2 = $('voicePlGrid'); pg2.innerHTML = '';
+    const pvs = voicesFor('pl'); const pcur = pickVoice('pl');
+    if (!pvs.length) pg2.appendChild(el('p', 'hint', 'No Polish voice on this phone yet. Add one in Android Settings → General management → Text-to-speech → Install voice data → Polish.'));
+    pvs.forEach(v => {
+      const b = el('button', 'chip' + (pcur && v.voiceURI === pcur.voiceURI ? ' on' : ''), v.name.replace(/^(Google|Samsung|Microsoft)\s*/i, '') + ' · ' + v.lang);
+      b.onclick = () => {
+        state.voicePl = v.voiceURI; store.set('voicePl', v.voiceURI); renderSettings();
+        if (synth) { synth.cancel(); const u = new SpeechSynthesisUtterance('Tak brzmi mój głos.'); u.voice = v; u.lang = v.lang; u.rate = state.rate; synth.speak(u); }
+      };
+      pg2.appendChild(b);
+    });
     const vg = $('voiceGrid'); vg.innerHTML = '';
-    const vs = englishVoices(); const cur = pickVoice();
+    const vs = englishVoices(); const cur = pickVoice('en');
     if (!vs.length) vg.appendChild(el('p', 'hint', 'No English voices found yet — they can take a moment to load.'));
     vs.forEach(v => {
       const b = el('button', 'chip' + (cur && v.voiceURI === cur.voiceURI ? ' on' : ''), v.name.replace(/^(Google|Samsung|Microsoft)\s*/i, '') + ' · ' + v.lang);
@@ -720,6 +829,26 @@
       };
       vg.appendChild(b);
     });
+    $('wkeyInput').value = state.wkey;
+    const pcg = $('plCatGrid'); pcg.innerHTML = '';
+    PL_CATS.forEach(([cat, label]) => {
+      const on = state.topics.some(t => isPl(t) && (t.cat || '') === cat && !t.q);
+      const b = el('button', 'chip' + (on ? ' on' : ''), label);
+      b.onclick = () => {
+        if (on) state.topics = state.topics.filter(t => !(isPl(t) && (t.cat || '') === cat && !t.q));
+        else state.topics.push({ type: 'pl', cat, label: cat ? label : 'Polska' });
+        saveTopics();
+      };
+      pcg.appendChild(b);
+    });
+    const pkg = $('plKwGrid'); pkg.innerHTML = '';
+    state.topics.filter(t => isPl(t) && t.q).forEach(t => {
+      const b = el('button', 'chip on', t.q); b.appendChild(el('span', 'x', '✕'));
+      b.onclick = () => { state.topics = state.topics.filter(x => x !== t); saveTopics(); };
+      pkg.appendChild(b);
+    });
+    choices('wbudgetGrid', 'wbudget', [[30, '30'], [45, '45'], [400, '400 (paid plan)']]);
+    $('pointsLine').textContent = 'Points used today: ' + pointsToday() + ' of ' + state.wbudget;
     choices('budgetGrid', 'budget', [[200, '200'], [400, '400'], [1000, '1,000'], [4000, '4,000']]);
     $('callsLine').textContent = 'API calls today: ' + callsToday() + ' of ' + state.budget;
   }
@@ -753,6 +882,17 @@
       });
     } catch (e) { box.textContent = 'Tag search failed (' + e.message + ')'; }
   }
+  $('saveWkeyBtn').onclick = () => {
+    state.wkey = $('wkeyInput').value.trim(); store.set('wkey', state.wkey);
+    $('saveWkeyBtn').textContent = 'Saved ✓'; setTimeout(() => $('saveWkeyBtn').textContent = 'Save', 1500);
+  };
+  function addPlKeyword() {
+    const q = $('plKwInput').value.trim(); if (!q) return;
+    if (!state.topics.some(t => isPl(t) && (t.q || '').toLowerCase() === q.toLowerCase())) state.topics.push({ type: 'pl', q, label: q });
+    $('plKwInput').value = ''; saveTopics();
+  }
+  $('addPlKwBtn').onclick = addPlKeyword;
+  $('plKwInput').addEventListener('keydown', e => { if (e.key === 'Enter') addPlKeyword(); });
   $('tagSearchBtn').onclick = searchTags;
   $('tagInput').addEventListener('keydown', e => { if (e.key === 'Enter') searchTags(); });
   $('addKwBtn').onclick = addKeyword;
