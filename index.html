@@ -87,10 +87,10 @@
   body.has-player #list { padding-bottom: 110px; }
   body.has-player article { padding-bottom: 140px; }
   #list li.speaking { box-shadow: inset 4px 0 0 var(--accent); }
-  #trend { display: flex; gap: 8px; overflow-x: auto; padding: 10px 16px 2px; scrollbar-width: none; }
+  #trend { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); gap: 8px; padding: 10px 16px 2px; }
   #trend:empty { display: none; }
-  #trend::-webkit-scrollbar { display: none; }
-  .hot { flex: none; max-width: 78vw; text-align: left; padding: 9px 12px; border-radius: 12px; font-size: 13px; line-height: 1.3;
+  #trend .trend-more { grid-column: 1 / -1; justify-self: start; font-size: 13px; font-weight: 600; color: var(--accent); padding: 4px 2px; }
+  .hot { width: 100%; text-align: left; padding: 9px 12px; border-radius: 12px; font-size: 13px; line-height: 1.3;
     background: color-mix(in srgb, #ff5a1f 14%, var(--bg)); border: 1px solid color-mix(in srgb, #ff5a1f 40%, var(--bg)); }
   .hot b { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: 0.4px; color: color-mix(in srgb, #ff5a1f 75%, var(--text)); margin-bottom: 2px; }
   .hot span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
@@ -102,6 +102,8 @@
   .sub { margin: 8px 0 0; padding: 0; list-style: none; border-left: 2px solid var(--line); }
   #list .sub li { padding: 8px 0 8px 12px; border: 0; font-size: 14px; background: none; }
   #list .sub li .meta { margin-bottom: 2px; }
+  .tip { position: fixed; z-index: 50; background: var(--text); color: var(--bg); font-size: 13px; font-weight: 600; padding: 6px 10px;
+    border-radius: 8px; pointer-events: none; white-space: nowrap; box-shadow: 0 4px 14px rgba(0,0,0,.25); }
   .badge.saved { background: color-mix(in srgb, #f5b400 25%, var(--bg)); color: var(--text); }
   .player .pbtn { width: 46px; height: 46px; border-radius: 23px; background: var(--accent); color: var(--bg); font-size: 18px; flex: none; }
   .player .pbtn.ghost { background: var(--chip); color: var(--text); }
@@ -886,35 +888,60 @@
 
   // ---------- Same story, trending, mute words ----------
   const norm = t => String(t || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/ł/g, 'l');
-  const STOP = new Set(('the and for with from that this have has had was were are been being into over after before about says said say will would could should can may might not but its his her their they them you your our out who what when where why how than then there here new more most first last year years day days week just live latest news update updates video watch amid also off all any one two three now still back top big people world time make makes made get gets take takes set sets call calls plan plans report reports warns warning told tells know want like man woman women men says how uk us via '
+  const STOP = new Set(('the and for with from that this have has had was were are been being into over after before about says said say will would could should can may might not but its his her their they them you your our out who what when where why how than then there here new more most first last year years day days week just live latest news update updates video watch amid also off all any one two three now still back top big people world time make makes made get gets take takes set sets call calls plan plans report reports warns warning told tells know want like man woman women men says how uk us via again ahead '
     + 'oraz ale jak jest sa nie sie dla przez przy od do na po za to ten ta te tego tej tez juz czy co ze ktory ktora ktore ktorych jego jej ich tak moze bedzie byl byla bylo byly zostal zostala mozna mowi powiedzial nowy nowe nowa roku lat dzien dni dzis dzisiaj teraz wiecej polska polski polsce polskie polskich kraju wszystko tylko bardzo gdy kiedy gdzie dlaczego ws wedlug podczas wobec pod nad bez miedzy ponad sprawie').split(' '));
   const kwCache = new Map();
   function keywords(a) {
     if (kwCache.has(a.id)) return kwCache.get(a.id);
     const out = new Set();
-    (String(a.headline || '') + ' ' + String(a.trail || '').slice(0, 160)).split(/[^\p{L}\p{N}]+/u).forEach(w => {
+    (String(a.headline || '') + ' ' + String(a.trail || '').slice(0, 100)).split(/[^\p{L}\p{N}]+/u).forEach(w => {
       const n = norm(w);
       if (n.length < 3 || STOP.has(n) || /^\d{1,3}$/.test(n)) return;
       out.add(n.slice(0, 6));              // crude stem: helps plurals and Polish word endings
     });
     kwCache.set(a.id, out); return out;
   }
+  // Names and places: capitalised words that aren't the first word of a headline (Belgrade, Trump, GUS, EU)
+  function properStems(a) {
+    const out = new Set();
+    String(a.headline || '').split(/[^\p{L}\p{N}]+/u).filter(Boolean).forEach((w, i) => {
+      if ((i > 0 && /^\p{Lu}/u.test(w)) || (w.length >= 2 && w === w.toUpperCase() && /\p{L}/u.test(w))) {
+        const n = norm(w); if (n.length >= 2 && !STOP.has(n)) out.add(n.slice(0, 6));
+      }
+    });
+    return out;
+  }
   const srcOf = a => a.id.startsWith('wna:') ? String(a.section).split(' · ')[0] : a.id.startsWith('rss:') ? (a.credit || a.section) : 'The Guardian';
   // Union same-story articles: published within 36h and sharing enough keywords
+  // Same-story grouping. Words that appear in lots of articles ("police", "government") count for little;
+  // rarer words (names, places, specific terms) count for a lot. Each article is compared with the
+  // first article of a group only, so one loose match can't drag in a chain of unrelated stories.
   function groupItems(items) {
-    const list = items.slice(0, 700), n = list.length, parent = list.map((_, i) => i);
-    const find = i => parent[i] === i ? i : (parent[i] = find(parent[i]));
-    const ks = list.map(keywords), ts = list.map(a => Date.parse(a.date));
-    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
-      if (Math.abs(ts[i] - ts[j]) > 36 * 3600e3) continue;
-      const A = ks[i], B = ks[j]; if (A.size < 2 || B.size < 2) continue;
-      let shared = 0; for (const k of A) if (B.has(k)) shared++;
-      if (shared >= 3 || (shared >= 2 && shared / Math.min(A.size, B.size) >= 0.5)) { const a = find(i), b = find(j); if (a !== b) parent[b] = a; }
+    const list = items.slice(0, 700), N = list.length;
+    const toks = list.map(keywords);
+    const df = new Map(); toks.forEach(t => t.forEach(k => df.set(k, (df.get(k) || 0) + 1)));
+    const idf = k => Math.log(1 + N / (df.get(k) || 1));
+    const weight = t => { let w = 0; t.forEach(k => w += idf(k)); return w; };
+    const proper = new Set(); list.forEach(a => properStems(a).forEach(k => proper.add(k)));
+    const order = list.map((_, i) => i).sort((i, j) => list[j].date.localeCompare(list[i].date));
+    const clusters = [];
+    for (const i of order) {
+      const A = toks[i], ta = Date.parse(list[i].date), wa = weight(A);
+      let best = null, bestScore = 0;
+      if (A.size >= 2) for (const c of clusters) {
+        if (Math.abs(c.t - ta) > 24 * 3600e3 || c.seed.size < 2) continue;
+        let shared = 0, named = 0, w = 0;
+        for (const k of A) if (c.seed.has(k)) { shared++; w += idf(k); if (proper.has(k)) named++; }
+        if (shared < 2) continue;
+        const sc = w / Math.min(wa, c.w);
+        // 3+ shared words, or 2 shared words where at least one is a name/place
+        if (((shared >= 3 && sc >= 0.3) || (named >= 1 && sc >= 0.4)) && sc > bestScore) { best = c; bestScore = sc; }
+      }
+      if (best) best.items.push(list[i]);
+      else clusters.push({ seed: A, w: wa, t: ta, items: [list[i]] });
     }
-    const m = new Map();
-    list.forEach((a, i) => { const r = find(i); if (!m.has(r)) m.set(r, []); m.get(r).push(a); });
     const score = a => (state.read.has(a.id) ? 0 : 4) + (a.body ? 2 : 0) + Date.parse(a.date) / 1e13;
-    return [...m.values()].map(g => { const rep = g.slice().sort((x, y) => score(y) - score(x))[0]; return [rep, ...g.filter(x => x !== rep).sort((x, y) => y.date.localeCompare(x.date))]; })
+    return clusters.map(c => c.items).map(g => { const rep = g.slice().sort((x, y) => score(y) - score(x))[0]; return [rep, ...g.filter(x => x !== rep).sort((x, y) => y.date.localeCompare(x.date))]; })
       .sort((x, y) => Math.max(...y.map(a => Date.parse(a.date))) - Math.max(...x.map(a => Date.parse(a.date))));
   }
   let muteRes = [];
@@ -929,15 +956,21 @@
     const hot = groupItems(items.filter(a => Date.parse(a.date) >= cutoff))
       .map(g => ({ g, src: new Set(g.map(srcOf)).size }))
       .filter(x => x.src >= 3 || x.g.length >= 4)
-      .sort((x, y) => (y.src * 3 + y.g.length) - (x.src * 3 + x.g.length)).slice(0, 6);
-    hot.forEach(({ g, src }) => {
+      .sort((x, y) => (y.src * 3 + y.g.length) - (x.src * 3 + x.g.length)).slice(0, 12);
+    hot.slice(0, trendOpen ? 12 : 4).forEach(({ g, src }) => {
       const b = el('button', 'hot');
       b.appendChild(el('b', null, '🔥 ' + (src > 1 ? src + ' sources · ' : '') + g.length + ' articles'));
       b.appendChild(el('span', null, g[0].headline));
       b.onclick = () => { state.topicFilter = { items: g }; window.scrollTo(0, 0); load(false); };
       box.appendChild(b);
     });
+    if (hot.length > 4) {
+      const m = el('button', 'trend-more', trendOpen ? 'Show fewer ▴' : 'Show ' + (hot.length - 4) + ' more trending ▾');
+      m.onclick = () => { trendOpen = !trendOpen; renderTrending(items); };
+      box.appendChild(m);
+    }
   }
+  let trendOpen = false;
   function renderTopicBar() {
     const b = $('topicBar'); b.innerHTML = ''; b.classList.toggle('on', !!state.topicFilter);
     if (!state.topicFilter) return;
@@ -1702,6 +1735,30 @@
     try { openFromNotice(JSON.parse(decodeURIComponent(m[1]))); } catch {}
   }
   if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', e => { if (e.data && e.data.open) openFromNotice(e.data.open); });
+
+  // ---------- Button labels: hover with a mouse, or press and hold on the phone ----------
+  const TIPS = { briefBtn: 'Listen to a briefing', dlBtn: 'Download for offline', refreshBtn: 'Refresh now', settingsBtn: 'Settings',
+    saveBtn: 'Save for later', listenBtn: 'Listen to this article', smallerBtn: 'Smaller text', biggerBtn: 'Larger text',
+    playBtn: 'Play / pause', nextBtn: 'Next story', stopBtn: 'Stop listening', speedBtn: 'Reading speed' };
+  Object.entries(TIPS).forEach(([id, t]) => { const b = $(id); if (b) { b.title = t; b.setAttribute('aria-label', t); } });
+  document.querySelectorAll('[data-back]').forEach(b => { b.title = 'Back'; });
+  let tipEl = null, tipTimer = null, tipShown = false;
+  const hideTip = () => { clearTimeout(tipTimer); if (tipEl) { tipEl.remove(); tipEl = null; } };
+  document.addEventListener('pointerdown', e => {
+    const b = e.target.closest('[title]'); if (!b || e.pointerType === 'mouse') return;
+    tipShown = false; hideTip();
+    tipTimer = setTimeout(() => {
+      tipShown = true; tipEl = el('div', 'tip', b.title); document.body.appendChild(tipEl);
+      const r = b.getBoundingClientRect(), w = tipEl.offsetWidth;
+      tipEl.style.left = Math.min(window.innerWidth - w - 8, Math.max(8, r.left + r.width / 2 - w / 2)) + 'px';
+      tipEl.style.top = (r.bottom + 8 + tipEl.offsetHeight > window.innerHeight ? r.top - tipEl.offsetHeight - 8 : r.bottom + 8) + 'px';
+      if (navigator.vibrate) navigator.vibrate(10);
+    }, 450);
+  });
+  ['pointerup', 'pointercancel', 'scroll'].forEach(ev => document.addEventListener(ev, () => { clearTimeout(tipTimer); if (tipEl) setTimeout(hideTip, 1200); }, true));
+  // a press-and-hold only shows the label; it doesn't also press the button
+  document.addEventListener('click', e => { if (tipShown) { tipShown = false; e.stopPropagation(); e.preventDefault(); } }, true);
+  document.addEventListener('contextmenu', e => { if (e.target.closest('[title]')) e.preventDefault(); });
 
   // ---------- Start ----------
   applyLook(); renderTabs();
