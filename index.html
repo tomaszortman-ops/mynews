@@ -114,6 +114,13 @@
   #gtrend { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 16px 0; }
   #gtrend:empty { display: none; }
   #gtrend .gtl { width: 100%; font-size: 11px; text-transform: uppercase; letter-spacing: .4px; color: var(--muted); font-weight: 600; }
+  .pchip { display: inline-flex; align-items: center; padding: 0; }
+  .pchip button:first-child { padding: 8px 4px 8px 14px; }
+  .pchip .x { padding: 8px 12px 8px 8px; margin: 0; opacity: .55; }
+  .srow.off .sname { opacity: .5; }
+  .srow .tog { padding: 8px 12px; border-radius: 10px; font-size: 13px; font-weight: 600; min-width: 74px; }
+  .srow .tog.on { background: var(--accent); color: var(--bg); }
+  .srow .tog.off { background: var(--chip); color: var(--muted); }
   .badge.saved { background: color-mix(in srgb, #f5b400 25%, var(--bg)); color: var(--text); }
   .player .pbtn { width: 46px; height: 46px; border-radius: 23px; background: var(--accent); color: var(--bg); font-size: 18px; flex: none; }
   .player .pbtn.ghost { background: var(--chip); color: var(--text); }
@@ -145,6 +152,8 @@
   .banner.maybe { background: var(--chip); border-color: var(--line); }
   .badge.paid { background: color-mix(in srgb, #e0a100 25%, var(--bg)); color: var(--text); }
   .note { font-size: 13px; color: var(--muted); background: var(--chip); padding: 10px 12px; border-radius: 10px; margin: 0 0 14px; }
+  .body img.inl { display: block; width: 100%; height: auto; max-height: 70vh; object-fit: contain; border-radius: 8px; margin: 1.2em 0 .3em; background: var(--chip); }
+  .body p.cap { font-family: system-ui, sans-serif; font-size: 13px; color: var(--muted); line-height: 1.4; margin: 0 0 1.2em; }
   .source { font-size: 12px; color: var(--muted); margin-top: 28px; padding-top: 12px; border-top: 1px solid var(--line); }
 
   .settings { max-width: 680px; margin: 0 auto; padding: 16px 18px 80px; }
@@ -187,7 +196,7 @@
   <div class="view-bar">
     <button class="icon-btn" data-back aria-label="Back">←</button>
     <span class="spacer"></span>
-    <button class="icon-btn" id="unreadBtn" aria-label="Mark as unread" style="font-size:18px">◐</button>
+    <button class="icon-btn" id="unreadBtn" aria-label="Mark as unread" style="font-size:26px;line-height:1">◐</button>
     <button class="icon-btn" id="saveBtn" aria-label="Save for later">☆</button>
     <button class="icon-btn" id="listenBtn" aria-label="Listen">🔊</button>
     <button class="icon-btn" id="smallerBtn" aria-label="Smaller text" style="font-size:15px">A−</button>
@@ -290,6 +299,9 @@
     <h3>Reading list</h3>
     <h4>Read articles in the feed</h4>
     <div class="grid" id="hideGrid"></div>
+    <h4>Reading time for RSS sites</h4>
+    <div class="grid" id="measureGrid"></div>
+    <p class="hint">RSS feeds only include a summary, so to show "5 min" (and spot paywalls) the app downloads each article in the background. About 0.1–0.3 MB per article; it also makes them readable offline.</p>
     <h4>Paywalled articles</h4>
     <div class="grid" id="paidGrid"></div>
     <p class="hint">🔒 Paid = checked and confirmed. 🔒 Likely paid = premium link, or that source was paywalled at least half the time recently.</p>
@@ -310,6 +322,9 @@
     <h4>Pictures</h4>
     <div class="grid" id="picsGrid"></div>
     <p class="hint">The article's main photo, sent with the text, so no extra API calls. Each picture uses a little mobile data (around 30–60 KB).</p>
+    <h4>Pictures inside articles</h4>
+    <div class="grid" id="inlineGrid"></div>
+    <p class="hint">RSS sites only (BBC, Sky, TVN24…). The Guardian's free key includes just the main photo, and Polish news has one picture per article.</p>
     <h4>Picture position in the list</h4>
     <div class="grid" id="imgPosGrid"></div>
     <h4>Picture size in the list</h4>
@@ -496,9 +511,11 @@
     voice: store.get('voice', ''),
     rate: store.get('rate', 1),
     pics: store.get('pics', 'both'),
+    inlinePics: store.get('inlinePics', true),
     wkey: store.get('wkey', ''),
     worker: store.get('worker', ''),
     hidePaid: store.get('hidePaid', false),
+    measure: store.get('measure', 'wifi'),
     group: store.get('group', true),
     trending: store.get('trending', true),
     mutes: store.get('mutes', []),
@@ -528,6 +545,7 @@
   const topicLabel = t => t.type === 'section' ? (SECTION_LABEL[t.id] || t.id) : (t.type === 'tag' || t.type === 'pl' || t.type === 'rss') ? t.label : t.q;
   const isPl = t => t.type === 'pl';
   const isRss = t => t.type === 'rss';
+  const isOn = t => !t.off;
 
   // Daily API call counter (resets at local midnight)
   const today = () => new Date().toLocaleDateString('en-CA');
@@ -566,14 +584,45 @@
   // videos and "related article" asides are dropped.
   const KEEP = new Set(['P','H2','H3','H4','UL','OL','LI','BLOCKQUOTE','STRONG','EM','B','I','BR']);
   const DROP = new Set(['H1','FIGURE','IMG','IFRAME','SCRIPT','STYLE','ASIDE','VIDEO','AUDIO','PICTURE','SVG','FORM','BUTTON','NOSCRIPT','TABLE']);
-  function cleanBody(html) {
+  // Best usable address for a picture inside an article (handles lazy-loading and srcset)
+  function bestImgSrc(img, base) {
+    const pick = v => { try { return v ? new URL(v.trim(), base).href : ''; } catch { return ''; } };
+    const sets = [img.getAttribute('srcset'), img.getAttribute('data-srcset')].filter(Boolean);
+    for (const set of sets) {
+      const opts = set.split(',').map(x => x.trim().split(/\s+/)).map(([u, w]) => ({ u, w: parseInt(w) || 0 })).filter(o => o.u);
+      const good = opts.filter(o => !o.w || o.w <= 1200).sort((a, b) => b.w - a.w)[0] || opts[0];
+      if (good) return pick(good.u);
+    }
+    return pick(img.getAttribute('data-src') || img.getAttribute('data-lazy-src') || img.getAttribute('data-original') || img.getAttribute('src'));
+  }
+  const imgName = u => { try { return new URL(u).pathname.split('/').pop().replace(/\.(jpe?g|png|webp|avif)$/i, '').replace(/[-_]?\d{2,4}x\d{2,4}$/, ''); } catch { return u; } };
+  // opts.images: keep pictures inside the article (RSS sites only); opts.base: page address; opts.skip: lead picture already shown
+  function cleanBody(html, opts = {}) {
     const src = new DOMParser().parseFromString(html || '', 'text/html').body;
     const out = document.createElement('div');
+    const seen = new Set(opts.skip ? [imgName(opts.skip)] : []);
+    const addImg = (img, to, caption) => {
+      const u = bestImgSrc(img, opts.base || location.href);
+      if (!/^https:/.test(u) || /\.svg(\?|$)/i.test(u)) return;
+      const w = +img.getAttribute('width') || 0, h = +img.getAttribute('height') || 0;
+      if ((w && w < 120) || (h && h < 80)) return;               // icons, logos, tracking pixels
+      const key = imgName(u); if (seen.has(key)) return; seen.add(key);
+      const pic = picture(u, 'inl'); if (!pic.tagName) return;
+      if (img.getAttribute('alt')) pic.alt = img.getAttribute('alt');
+      to.appendChild(pic);
+      if (caption) to.appendChild(el('p', 'cap', caption));
+    };
     (function walk(from, to) {
       for (const n of from.childNodes) {
         if (n.nodeType === 3) { to.appendChild(document.createTextNode(n.nodeValue)); continue; }
         if (n.nodeType !== 1) continue;
         const tag = n.tagName.toUpperCase();
+        if (opts.images && (tag === 'FIGURE' || tag === 'PICTURE' || tag === 'IMG')) {
+          const img = tag === 'IMG' ? n : n.querySelector('img');
+          const cap = tag === 'FIGURE' && n.querySelector('figcaption') ? n.querySelector('figcaption').textContent.replace(/\s+/g, ' ').trim() : '';
+          if (img) addImg(img, to, cap);
+          continue;
+        }
         if (DROP.has(tag)) continue;
         if (KEEP.has(tag)) { const c = document.createElement(tag); to.appendChild(c); walk(n, c); }
         else walk(n, to);
@@ -1052,7 +1101,7 @@
         : 'Tap ☆ at the top of an article to keep it here. Saved articles never expire.');
       return;
     }
-    const topics = state.current === 'all' ? state.topics.filter(t => !isPl(t)) : state.topics.filter(t => topicKey(t) === state.current);
+    const topics = state.current === 'all' ? state.topics.filter(t => !isPl(t) && isOn(t)) : state.topics.filter(t => isOn(t) && topicKey(t) === state.current);
     if (!topics.length) { $('list').innerHTML = ''; setStatus('No topics yet — add some in Settings ⚙'); return; }
     setStatus('Loading…');
     const results = await Promise.allSettled(topics.map(t => fetchTopic(t, force)));
@@ -1084,7 +1133,7 @@
   // ---------- Rendering ----------
   function renderTabs() {
     const tabs = $('tabs'); tabs.innerHTML = '';
-    const all = [{ k: 'all', label: 'All' }, ...state.topics.filter(t => !isPl(t)).map(t => ({ k: topicKey(t), label: topicLabel(t) })),
+    const all = [{ k: 'all', label: 'All' }, ...state.topics.filter(t => !isPl(t) && isOn(t)).map(t => ({ k: topicKey(t), label: topicLabel(t) })),
       ...state.topics.filter(isPl).map(t => ({ k: topicKey(t), label: '🇵🇱 ' + topicLabel(t) })),
       { k: 'saved', label: '⭐ Saved', n: state.saved.length }, { k: 'read', label: 'Read', n: state.archive.length }];
     if (!all.some(x => x.k === state.current)) state.current = 'all';
@@ -1097,6 +1146,61 @@
     const on = tabs.querySelector('.on'); if (on) on.scrollIntoView({ inline: 'center', block: 'nearest' });
   }
 
+  function readTime(a) {
+    if (a.paywall && a.paywall.level === 'partial') return ' · preview only';
+    if (a.words) return ' · ' + Math.max(1, Math.round(a.words / 230)) + ' min';
+    if (a.needsText && !a.body && !a.fetchError && measuring.has(a.id)) return ' · ⏱…';
+    return '';
+  }
+  function metaLine(a, inLib, isRead) {
+    const meta = el('div', 'meta');
+    if (!inLib && !isRead) meta.appendChild(el('span', 'dot'));
+    const when = state.current === 'read' && !state.topicFilter && a.readAt ? 'read ' + ago(a.readAt)
+      : state.current === 'saved' && !state.topicFilter && a.savedAt ? 'saved ' + ago(a.savedAt) : ago(a.date);
+    meta.appendChild(document.createTextNode(a.section + ' · ' + when + readTime(a)));
+    if (state.current !== 'saved' && isSaved(a.id)) meta.appendChild(el('span', 'badge saved', '⭐'));
+    const ph = paidHint(a);
+    if (ph === 'partial') meta.appendChild(el('span', 'badge paid', '🔒 Paid'));
+    else if (ph === 'likely') meta.appendChild(el('span', 'badge paid', '🔒 Likely paid'));
+    if (isRead) meta.appendChild(el('span', 'badge', '✓ Read'));
+    return meta;
+  }
+
+  // ---------- Measure reading time in the background ----------
+  // RSS feeds only carry a summary, so the app quietly fetches the full text of the
+  // articles in view: that gives the reading time and spots paywalls before you open them.
+  const measuring = new Set(), measured = new Set(); let measureRunning = false;
+  function canMeasure() {
+    if (state.measure === 'off' || !state.worker || !state.workerKey || !navigator.onLine) return false;
+    if (state.measure === 'always') return true;
+    const c = navigator.connection;
+    if (!c) return true;                                   // browser doesn't say: assume it's fine
+    if (c.saveData) return false;
+    return !c.type || c.type === 'wifi' || c.type === 'ethernet';
+  }
+  function refreshMeta(a) {
+    const li = document.querySelector('#list > li[data-id="' + CSS.escape(a.id) + '"]'); if (!li) return;
+    const old = li.querySelector('.txt > .meta'); if (!old) return;
+    const inLib = !state.topicFilter && (state.current === 'read' || state.current === 'saved');
+    old.replaceWith(metaLine(a, inLib, li.classList.contains('read')));
+  }
+  async function measureVisible() {
+    if (!canMeasure()) return;
+    shown.filter(a => a.needsText && !a.body && !a.fetchError && !measured.has(a.id)).slice(0, 60).forEach(a => { measuring.add(a.id); refreshMeta(a); });
+    if (measureRunning) return; measureRunning = true;
+    try {
+      await Promise.all([0, 1].map(async () => {
+        while (true) {
+          const a = shown.find(x => measuring.has(x.id));
+          if (!a || !canMeasure()) break;
+          measuring.delete(a.id); measured.add(a.id);
+          try { await getFullText(a); } catch (e) { a.fetchError = e.message; }
+          refreshMeta(a);
+        }
+      }));
+    } finally { measureRunning = false; measuring.clear(); shown.forEach(refreshMeta); }
+  }
+
   function render() {
     const list = $('list'); list.innerHTML = '';
     const inLib = !state.topicFilter && (state.current === 'read' || state.current === 'saved');
@@ -1107,17 +1211,7 @@
       const isRead = !inLib && group.every(x => state.read.has(x.id));
       const li = el('li', (isRead ? 'read' : '') + (state.imgPos === 'hero' && a === firstWithPic ? ' hero' : ''));
       li.dataset.id = a.id;
-      const meta = el('div', 'meta');
-      if (!inLib && !isRead) meta.appendChild(el('span', 'dot'));
-      const when = state.current === 'read' && !state.topicFilter && a.readAt ? 'read ' + ago(a.readAt)
-        : state.current === 'saved' && !state.topicFilter && a.savedAt ? 'saved ' + ago(a.savedAt) : ago(a.date);
-      meta.appendChild(document.createTextNode(a.section + ' · ' + when +
-        (a.words ? ' · ' + Math.max(1, Math.round(a.words / 230)) + ' min' : '')));
-      if (state.current !== 'saved' && isSaved(a.id)) meta.appendChild(el('span', 'badge saved', '⭐'));
-      const ph = paidHint(a);
-      if (ph === 'partial') meta.appendChild(el('span', 'badge paid', '🔒 Paid'));
-      else if (ph === 'likely') meta.appendChild(el('span', 'badge paid', '🔒 Likely paid'));
-      if (isRead) meta.appendChild(el('span', 'badge', '✓ Read'));
+      const meta = metaLine(a, inLib, isRead);
       const txt = el('div', 'txt');
       txt.appendChild(meta);
       txt.appendChild(el('p', 'headline', a.headline));
@@ -1148,6 +1242,7 @@
       li.onclick = () => openArticle(a, li, { group });
       list.appendChild(li);
     });
+    if (!(state.current === 'read' || state.current === 'saved') || state.topicFilter) setTimeout(measureVisible, 300);
     const unreadShown = (shownGroups ? shownGroups.flat() : shown).filter(a => !state.read.has(a.id));
     if (!inRead && unreadShown.length) {
       const li = el('li', 'more');
@@ -1211,7 +1306,11 @@
     const showLead = () => { leadBox.innerHTML = ''; if (a.thumb && (state.pics === 'article' || state.pics === 'both')) leadBox.appendChild(picture(a.thumb, 'lead' + (state.leadStyle === 'framed' ? '' : ' ' + state.leadStyle))); };
     const showBody = () => {
       bodyBox.innerHTML = '';
-      if (a.body) { const b = cleanBody(a.body); b.className = 'body'; bodyBox.appendChild(b); }
+      if (a.body) {
+        // pictures inside the article: RSS sites only (the Guardian's free key covers its main photo only)
+        const inl = state.inlinePics && state.pics !== 'off' && a.id.startsWith('rss:');
+        const b = cleanBody(a.body, { images: inl, base: a.url, skip: a.thumb }); b.className = 'body'; bodyBox.appendChild(b);
+      }
       else { bodyBox.appendChild(el('p', 'note', 'Full text unavailable' + (a.fetchError ? ' (' + a.fetchError + ')' : '') + '. Showing the summary.'));
              const b = el('div', 'body'); b.appendChild(el('p', null, a.trail || '')); bodyBox.appendChild(b); }
     };
@@ -1263,7 +1362,7 @@
     };
     push(art.querySelector('h2.title'), art.querySelector('h2.title').textContent + '.');
     const sf = art.querySelector('.standfirst'); if (sf) push(sf, sf.textContent);
-    art.querySelectorAll('.body p, .body h2, .body h3, .body h4, .body li, .body blockquote').forEach(e => {
+    art.querySelectorAll('.body p:not(.cap), .body h2, .body h3, .body h4, .body li, .body blockquote').forEach(e => {
       if (e.closest('blockquote') && e.tagName !== 'BLOCKQUOTE') return;
       push(e, e.textContent);
     });
@@ -1461,6 +1560,7 @@
     choices('nquietGrid', 'nquiet', [['', 'Off'], ['23-7', '23:00–07:00'], ['22-8', '22:00–08:00']]);
     if (!$('notifStatus').dataset.touched) setNotifStatus(state.notifOn ? 'On ✓ Your Worker checks every 30 minutes.' : 'Off. Needs your Worker with the notification setup from the chat.', true);
     syncConfig(); scheduleNotifSync();
+    choices('measureGrid', 'measure', [['wifi', 'On Wi-Fi only'], ['always', 'Always'], ['off', 'Off']]);
     choices('paidGrid', 'hidePaid', [[false, 'Show, marked 🔒'], [true, 'Hide confirmed paid ones']]);
     choices('keepGrid', 'keepDays', [[1, '1 day'], [3, '3 days'], [7, '7 days'], [14, '14 days']]);
 
@@ -1480,6 +1580,7 @@
     choices('layoutGrid', 'layout', [['comfortable', 'Comfortable'], ['compact', 'Compact'], ['cards', 'Cards']]);
     choices('trailGrid', 'trail', [[true, 'Show'], [false, 'Hide']]);
     choices('picsGrid', 'pics', [['off', 'Off (text only)'], ['list', 'Headlines'], ['article', 'Articles'], ['both', 'Both']], () => render());
+    choices('inlineGrid', 'inlinePics', [[true, 'Show all'], [false, 'Main photo only']]);
     choices('imgPosGrid', 'imgPos', [['right', 'Right'], ['left', 'Left'], ['top', 'Large, above headline'], ['hero', 'Big first story, rest small']], () => render());
     choices('imgSizeGrid', 'imgSize', [['s', 'Small'], ['m', 'Medium'], ['l', 'Large']]);
     choices('leadGrid', 'leadStyle', [['framed', 'Framed'], ['edge', 'Edge to edge'], ['tall', 'Tall (less cropping)']]);
@@ -1509,28 +1610,44 @@
     });
     $('workerInput').value = state.worker; $('workerKeyInput').value = state.workerKey;
     const pb = $('presetBox'); pb.innerHTML = '';
+    const hiddenP = store.get('hiddenPresets', []);
+    let offered = 0;
     RSS_PRESETS.forEach(([group, list]) => {
+      const left = list.filter(([name, url]) => !hiddenP.includes(url) && !state.topics.some(t => isRss(t) && (t.preset === url || t.url === url)));
+      if (!left.length) return;
       pb.appendChild(el('p', 'hint', group));
       const g = el('div', 'grid'); g.style.margin = '6px 0 10px';
-      list.forEach(([name, url]) => {
-        const on = state.topics.some(t => isRss(t) && (t.preset === url || t.url === url));
-        const b = el('button', 'chip' + (on ? ' on' : ''), name);
-        b.onclick = () => on ? removeRss(t => t.preset === url || t.url === url) : addRss(url, name);
-        g.appendChild(b);
+      left.forEach(([name, url]) => {
+        offered++;
+        const c = el('span', 'chip pchip');
+        const add = el('button', null, '+ ' + name); add.onclick = () => addRss(url, name);
+        const x = el('button', 'x', '✕'); x.title = 'Remove from suggestions';
+        x.onclick = () => { store.set('hiddenPresets', hiddenP.concat(url)); renderSettings(); };
+        c.appendChild(add); c.appendChild(x); g.appendChild(c);
       });
       pb.appendChild(g);
     });
+    if (!offered) pb.appendChild(el('p', 'hint', 'No more suggestions.'));
+    if (hiddenP.length) {
+      const r = el('button', 'more-src', 'Show ' + hiddenP.length + ' removed suggestion' + (hiddenP.length > 1 ? 's' : '') + ' again');
+      r.onclick = () => { store.set('hiddenPresets', []); renderSettings(); };
+      pb.appendChild(r);
+    }
     const rg = $('rssGrid'); rg.innerHTML = '';
     const mine = state.topics.filter(isRss);
     if (!mine.length) rg.appendChild(el('p', 'hint', 'No sites added yet.'));
+    else rg.appendChild(el('p', 'hint', 'Shown = a tab and part of "All". Hidden = kept here for later but not shown or fetched.'));
     mine.forEach(t => {
-      const row = el('div', 'srow'); const nm = el('div', 'sname');
+      const row = el('div', 'srow' + (t.off ? ' off' : '')); const nm = el('div', 'sname');
       nm.appendChild(el('b', null, t.label));
       let host = t.url; try { host = new URL(t.url).hostname.replace(/^www\./, ''); } catch {}
       nm.appendChild(el('small', null, host));
       const rm = el('button', 'btn ghost', 'Remove');
       rm.onclick = () => { if (rm.dataset.sure) removeRss(x => x === t); else { rm.dataset.sure = '1'; rm.textContent = 'Tap again to remove'; setTimeout(() => { rm.textContent = 'Remove'; delete rm.dataset.sure; }, 3000); } };
-      row.appendChild(nm); row.appendChild(rm); rg.appendChild(row);
+      const tog = el('button', 'tog ' + (t.off ? 'off' : 'on'), t.off ? 'Hidden' : 'Shown');
+      tog.title = t.off ? 'Show this site' : 'Hide this site';
+      tog.onclick = () => { if (t.off) delete t.off; else t.off = true; saveTopics(); };
+      row.appendChild(nm); row.appendChild(tog); row.appendChild(rm); rg.appendChild(row);
     });
     $('wkeyInput').value = state.wkey;
     const pcg = $('plCatGrid'); pcg.innerHTML = '';
@@ -1612,7 +1729,8 @@
     $('rssStatus').textContent = 'Looking for the news feed…';
     try {
       const { url, feed } = await resolveFeed(input);
-      if (state.topics.some(t => isRss(t) && t.url === url)) { $('rssStatus').textContent = 'Already added.'; return; }
+      const existing = state.topics.find(t => isRss(t) && t.url === url);
+      if (existing) { if (existing.off) { delete existing.off; saveTopics(); $('rssStatus').textContent = '✓ ' + existing.label + ' is shown again'; } else $('rssStatus').textContent = 'Already in Your sites.'; return; }
       const label = name || (feed.title || new URL(url).hostname.replace(/^www\./, '')).slice(0, 30);
       state.topics.push({ type: 'rss', url, label, preset: name ? input : undefined, lang: (feed.lang || '').slice(0, 2) || undefined });
       $('rssInput').value = ''; $('rssStatus').textContent = '✓ Added ' + label + ' (' + feed.items.length + ' articles in its feed)';
@@ -1657,7 +1775,7 @@
     const btns = [$('dlBtn'), $('dlBtn2')]; btns.forEach(b => b.disabled = true);
     try {
       setStatus('⬇ Checking for new articles…');
-      const res = await Promise.allSettled(state.topics.map(t => fetchTopic(t, false)));
+      const res = await Promise.allSettled(state.topics.filter(isOn).map(t => fetchTopic(t, false)));
       const seen = new Set(); const items = [];
       res.forEach(r => { if (r.status === 'fulfilled') r.value.forEach(a => { if (!seen.has(a.id)) { seen.add(a.id); items.push(a); } }); });
       const unread = items.filter(a => !state.read.has(a.id) && !isMuted(a));
@@ -1668,7 +1786,11 @@
       }));
       let pics = 0;
       if (state.pics !== 'off' && 'caches' in window) {
-        const urls = [...new Set(unread.map(a => a.thumb).filter(Boolean))];
+        const inner = state.inlinePics ? unread.filter(a => a.id.startsWith('rss:') && a.body).flatMap(a => {
+          const d = new DOMParser().parseFromString(a.body, 'text/html');
+          return [...d.querySelectorAll('img')].map(i => bestImgSrc(i, a.url)).filter(u => /^https:/.test(u) && !/\.svg(\?|$)/i.test(u)).slice(0, 8);
+        }) : [];
+        const urls = [...new Set(unread.map(a => a.thumb).filter(Boolean).concat(inner))].slice(0, 500);
         const cache = await caches.open(IMG_CACHE); const pq = urls.slice(); let pd = 0;
         await Promise.all([0, 1, 2, 3].map(async () => {
           while (pq.length) {
@@ -1737,7 +1859,7 @@
   function notifConfig(sub) {
     return { subscription: sub ? sub.toJSON() : null, keywords: state.nkw, hotMin: state.nhot, briefing: state.nbrief, quiet: state.nquiet,
       tzOffset: new Date().getTimezoneOffset(), guardianKey: state.key || '',
-      rss: state.topics.filter(isRss).map(t => ({ label: t.label, url: t.url, lang: t.lang || '' })) };
+      rss: state.topics.filter(t => isRss(t) && isOn(t)).map(t => ({ label: t.label, url: t.url, lang: t.lang || '' })) };
   }
   const setNotifStatus = (t, auto) => { $('notifStatus').textContent = t; if (!auto) $('notifStatus').dataset.touched = '1'; };
   async function notifOn() {
