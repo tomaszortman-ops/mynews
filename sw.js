@@ -1,6 +1,6 @@
 // My News service worker: keeps the app working offline, serves downloaded pictures,
 // refreshes Guardian topics in the background when Android allows, and shows notifications.
-const CACHE = 'mynews-v17';
+const CACHE = 'mynews-v19';
 const IMG_CACHE = 'mynews-img';
 const SHELL = ['./', 'index.html', 'manifest.json', 'icon-192.png', 'icon-512.png'];
 

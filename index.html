@@ -154,6 +154,12 @@
   .note { font-size: 13px; color: var(--muted); background: var(--chip); padding: 10px 12px; border-radius: 10px; margin: 0 0 14px; }
   .body img.inl { display: block; width: 100%; height: auto; max-height: 70vh; object-fit: contain; border-radius: 8px; margin: 1.2em 0 .3em; background: var(--chip); }
   .body p.cap { font-family: system-ui, sans-serif; font-size: 13px; color: var(--muted); line-height: 1.4; margin: 0 0 1.2em; }
+  .related { margin-top: 26px; }
+  .related h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); margin: 22px 0 6px; font-family: system-ui, sans-serif; }
+  .related ul { list-style: none; margin: 0; padding: 0; }
+  .related li { padding: 12px 0; border-bottom: 1px solid var(--line); cursor: pointer; }
+  .related li.read { opacity: .55; }
+  .related .rh { font-family: system-ui, sans-serif; font-size: 16px; font-weight: 600; line-height: 1.3; }
   .source { font-size: 12px; color: var(--muted); margin-top: 28px; padding-top: 12px; border-top: 1px solid var(--line); }
 
   .settings { max-width: 680px; margin: 0 auto; padding: 16px 18px 80px; }
@@ -376,6 +382,15 @@
     <div class="grid" id="nquietGrid"></div>
     <p class="hint">Your Worker checks the Guardian and your RSS sources every 30 minutes, about 48 Guardian calls a day on its own allowance count. Alerts during quiet hours are held and sent together afterwards.</p>
 
+    <h3>Sync between devices</h3>
+    <p class="hint" id="syncStatus">Off</p>
+    <div class="grid" style="margin-top:8px">
+      <button class="btn" id="syncOnBtn">Turn on</button>
+      <button class="btn ghost" id="syncNowBtn">Sync now</button>
+      <button class="btn ghost" id="syncOffBtn">Turn off</button>
+    </div>
+    <p class="hint">Keeps your topics, sites, keys, layout, read marks and Saved articles the same on your phone and laptop, through your Worker. On the second device: enter the Worker address and key (More sources), then tap Turn on. The Read history, downloaded articles and voice choice stay per device.</p>
+
     <h3>Data</h3>
     <h4>Daily call budget</h4>
     <div class="grid" id="budgetGrid"></div>
@@ -454,7 +469,7 @@
   // Small settings live in localStorage; articles live in IndexedDB (much more room)
   const store = {
     get(k, d) { try { const v = localStorage.getItem('mn_' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
-    set(k, v) { try { localStorage.setItem('mn_' + k, JSON.stringify(v)); } catch {} },
+    set(k, v) { try { localStorage.setItem('mn_' + k, JSON.stringify(v)); } catch {} if (store.onSet) store.onSet(k); },
     del(k) { try { localStorage.removeItem('mn_' + k); } catch {} }
   };
   const kv = (() => {
@@ -515,6 +530,7 @@
     wkey: store.get('wkey', ''),
     worker: store.get('worker', ''),
     hidePaid: store.get('hidePaid', false),
+    sync: store.get('sync', false),
     measure: store.get('measure', 'wifi'),
     group: store.get('group', true),
     trending: store.get('trending', true),
@@ -969,6 +985,63 @@
     });
     kwCache.set(a.id, out); return out;
   }
+  // ---------- Related articles (from everything saved on the phone; no API calls) ----------
+  async function relatedPool() {
+    const lists = await Promise.all(state.topics.filter(isOn).map(t => kv.get('feed_' + topicKey(t))));
+    const seen = new Set(), pool = [];
+    lists.flatMap(c => c ? c.items : []).concat(state.saved, state.archive).forEach(x => {
+      if (x && x.id && !seen.has(x.id) && !isMuted(x)) { seen.add(x.id); pool.push(x); }
+    });
+    return pool;
+  }
+  async function findRelated(a, group) {
+    const pool = await relatedPool();
+    const skip = new Set([a.id, ...group.map(x => x.id)]);
+    const inGroup = group.filter(x => x.id !== a.id);   // other versions of this story (grouped in the list)
+    const N = pool.length + 1, df = new Map();
+    pool.concat([a]).forEach(x => keywords(x).forEach(k => df.set(k, (df.get(k) || 0) + 1)));
+    const idf = k => Math.log(1 + N / (df.get(k) || 1));
+    const weight = t => { let w = 0; t.forEach(k => w += idf(k)); return w; };
+    const A = keywords(a), wa = weight(A), names = properStems(a);
+    if (A.size < 2) return { same: [], related: [] };
+    const same = [], related = [];
+    for (const x of pool) {
+      if (skip.has(x.id)) continue;
+      const B = keywords(x); if (B.size < 2) continue;
+      let shared = 0, named = 0, w = 0;
+      for (const k of A) if (B.has(k)) { shared++; w += idf(k); if (names.has(k) || properStems(x).has(k)) named++; }
+      if (!shared) continue;
+      const sc = w / Math.min(wa, weight(B));
+      const days = Math.abs(Date.parse(a.date) - Date.parse(x.date)) / 864e5;
+      if (((shared >= 3 && sc >= 0.3) || (named >= 1 && sc >= 0.4)) && days <= 1) same.push({ x, sc });
+      else if ((shared >= 2 && sc >= 0.15) || (named >= 1 && sc >= 0.2)) related.push({ x, sc: sc - Math.min(days, 14) * 0.01 });
+    }
+    const top = arr => arr.sort((p, q) => q.sc - p.sc).map(o => o.x);
+    return { same: inGroup.concat(top(same)).slice(0, 5), related: top(related).slice(0, 6) };
+  }
+  async function showRelated(a, group, box) {
+    try {
+      const { same, related } = await findRelated(a, group);
+      if ($('articleEl').dataset.id !== a.id) return;          // a different article was opened meanwhile
+      box.innerHTML = '';
+      const section = (title, items) => {
+        if (!items.length) return;
+        box.appendChild(el('h3', null, title));
+        const ul = el('ul');
+        items.forEach(x => {
+          const li = el('li', state.read.has(x.id) ? 'read' : '');
+          li.appendChild(el('div', 'meta', srcOf(x) + ' · ' + ago(x.date) + readTime(x) + (state.read.has(x.id) ? ' · ✓ read' : '')));
+          li.appendChild(el('div', 'rh', x.headline));
+          li.onclick = () => openArticle(x, null, {});
+          ul.appendChild(li);
+        });
+        box.appendChild(ul);
+      };
+      section('Same story elsewhere', same);
+      section('Related', related);
+    } catch {}
+  }
+
   // Names and places: capitalised words that aren't the first word of a headline (Belgrade, Trump, GUS, EU)
   function properStems(a) {
     const out = new Set();
@@ -1257,7 +1330,7 @@
   $('unreadBtn').onclick = () => {
     if (!currentArticle) return;
     const ids = new Set([currentArticle.id, ...currentGroup.map(x => x.id)]);
-    ids.forEach(id => state.read.delete(id)); saveRead();
+    ids.forEach(id => { state.read.delete(id); syncMark('unreadMarks', id, true); }); saveRead();
     state.archive = state.archive.filter(x => !ids.has(x.id)); kv.set('archive', state.archive);
     renderTabs(); history.back();
     setTimeout(() => setStatus('Marked as unread ✓'), 400);
@@ -1266,9 +1339,9 @@
   function updateSaveBtn() { $('saveBtn').textContent = currentArticle && isSaved(currentArticle.id) ? '⭐' : '☆'; }
   function toggleSave() {
     const a = currentArticle; if (!a) return;
-    if (isSaved(a.id)) state.saved = state.saved.filter(x => x.id !== a.id);
-    else state.saved.unshift(Object.assign({}, a, { savedAt: new Date().toISOString() }));
-    kv.set('saved', state.saved); updateSaveBtn(); renderTabs();
+    if (isSaved(a.id)) { state.saved = state.saved.filter(x => x.id !== a.id); syncMark('savedDel', a.id, true); }
+    else { state.saved.unshift(Object.assign({}, a, { savedAt: new Date().toISOString() })); syncMark('savedDel', a.id, false); }
+    kv.set('saved', state.saved); updateSaveBtn(); renderTabs(); scheduleSync();
   }
   $('saveBtn').onclick = toggleSave;
 
@@ -1302,6 +1375,7 @@
     };
     const bodyBox = el('div'); art.appendChild(bodyBox);
     art.appendChild(el('div', 'source', 'Source: ' + (a.credit || 'The Guardian')));
+    const relBox = el('div', 'related'); art.appendChild(relBox);
     art.setAttribute('lang', a.lang || 'en');
     const showLead = () => { leadBox.innerHTML = ''; if (a.thumb && (state.pics === 'article' || state.pics === 'both')) leadBox.appendChild(picture(a.thumb, 'lead' + (state.leadStyle === 'framed' ? '' : ' ' + state.leadStyle))); };
     const showBody = () => {
@@ -1319,7 +1393,7 @@
       state.archive.unshift(Object.assign({}, a, { readAt: new Date().toISOString() }));
       state.archive = state.archive.slice(0, ARCHIVE_MAX); kv.set('archive', state.archive);
     };
-    state.read.add(a.id); (opts.group || []).forEach(x => state.read.add(x.id)); saveRead();
+    [a, ...(opts.group || [])].forEach(x => { state.read.add(x.id); syncMark('unreadMarks', x.id, false); }); saveRead();
     if (li && state.current !== 'read') { li.classList.add('read'); }
     openView('reader');
     $('reader').scrollTop = 0;
@@ -1332,6 +1406,7 @@
       if (a.body && isSaved(a.id)) { state.saved = state.saved.map(x => x.id === a.id ? Object.assign({}, a, { savedAt: x.savedAt }) : x); kv.set('saved', state.saved); }
     }
     showBody();
+    showRelated(a, opts.group || [a], relBox);
     if (!state.archive.some(x => x.id === a.id) || a.body) archiveIt();
   }
 
@@ -1560,6 +1635,7 @@
     choices('nquietGrid', 'nquiet', [['', 'Off'], ['23-7', '23:00–07:00'], ['22-8', '22:00–08:00']]);
     if (!$('notifStatus').dataset.touched) setNotifStatus(state.notifOn ? 'On ✓ Your Worker checks every 30 minutes.' : 'Off. Needs your Worker with the notification setup from the chat.', true);
     syncConfig(); scheduleNotifSync();
+    if (!syncing) { const ls = store.get('lastSync', 0); $('syncStatus').textContent = state.sync ? 'On ✓' + (ls ? ' Last synced ' + ago(new Date(ls).toISOString()) + '.' : '') : 'Off'; }
     choices('measureGrid', 'measure', [['wifi', 'On Wi-Fi only'], ['always', 'Always'], ['off', 'Off']]);
     choices('paidGrid', 'hidePaid', [[false, 'Show, marked 🔒'], [true, 'Hide confirmed paid ones']]);
     choices('keepGrid', 'keepDays', [[1, '1 day'], [3, '3 days'], [7, '7 days'], [14, '14 days']]);
@@ -1962,10 +2038,81 @@
   document.addEventListener('click', e => { if (tipShown) { tipShown = false; e.stopPropagation(); e.preventDefault(); } }, true);
   document.addEventListener('contextmenu', e => { if (e.target.closest('[title]')) e.preventDefault(); });
 
+  // ---------- Sync between devices (through your Worker) ----------
+  // Settings: newest wins. Read marks and Saved: merged from both devices.
+  const SYNC_KEYS = ['key', 'topics', 'size', 'theme', 'palette', 'layout', 'trail', 'font', 'hideRead', 'keepDays', 'budget', 'wkey', 'wbudget',
+    'pics', 'imgPos', 'imgSize', 'leadStyle', 'inlinePics', 'hidePaid', 'group', 'trending', 'gtrends', 'mutes', 'briefMode', 'briefMax',
+    'nkw', 'nhot', 'nbrief', 'nquiet', 'hiddenPresets', 'rate', 'pwstats'];
+  let applyingRemote = false;
+  store.onSet = k => { if (applyingRemote) return; if (SYNC_KEYS.includes(k)) { localStorage.setItem('mn_settingsTs', JSON.stringify(Date.now())); scheduleSync(); } else if (k === 'read') scheduleSync(); };
+  // marks: { id: +time } = unread/unsaved at that time, { id: -time } = read/saved again at that time
+  function syncMark(name, id, on) {
+    const m = store.get(name, {});
+    if (on) m[id] = Date.now(); else if (m[id]) m[id] = -Date.now(); else return;
+    const ids = Object.keys(m); if (ids.length > 600) ids.sort((x, y) => Math.abs(m[x]) - Math.abs(m[y])).slice(0, ids.length - 600).forEach(x => delete m[x]);
+    localStorage.setItem('mn_' + name, JSON.stringify(m));
+  }
+  const mergeMarks = (a, b) => { const o = Object.assign({}, a); for (const [k, v] of Object.entries(b || {})) if (!(k in o) || Math.abs(v) > Math.abs(o[k])) o[k] = v; return o; };
+  let syncTimer = null, syncing = false;
+  function scheduleSync() { if (!state.sync) return; clearTimeout(syncTimer); syncTimer = setTimeout(() => syncNow(false), 5000); }
+  async function syncNow(manual) {
+    if (!state.sync || syncing || !state.worker || !state.workerKey) return;
+    syncing = true;
+    try {
+      const remote = await workerJson('/sync');
+      // 1. settings: newest wins
+      const localTs = store.get('settingsTs', 0); let changed = false;
+      const firstTime = !store.get('lastSync', 0);       // a new device takes the settings already in sync
+      if (!remote.settings && !localTs) localStorage.setItem('mn_settingsTs', JSON.stringify(Date.now()));
+      if (remote.settings && (remote.settings.ts > localTs || firstTime)) {
+        applyingRemote = true;
+        for (const [k, v] of Object.entries(remote.settings.values || {})) if (SYNC_KEYS.includes(k)) store.set(k, v);
+        localStorage.setItem('mn_settingsTs', JSON.stringify(remote.settings.ts));
+        applyingRemote = false; changed = true;
+      }
+      // 2. read marks and saved articles: merge both devices
+      const unread = mergeMarks(store.get('unreadMarks', {}), remote.unreadMarks);
+      const savedDel = mergeMarks(store.get('savedDel', {}), remote.savedDel);
+      const readBefore = state.read.size;
+      (remote.read || []).forEach(id => state.read.add(id));
+      for (const [id, v] of Object.entries(unread)) if (v > 0) state.read.delete(id);
+      const byId = new Map(); state.saved.concat(remote.saved || []).forEach(x => { if (x && x.id && !byId.has(x.id)) byId.set(x.id, x); });
+      const savedBefore = state.saved.map(x => x.id).join();
+      state.saved = [...byId.values()].filter(x => !(savedDel[x.id] > 0)).sort((x, y) => String(y.savedAt).localeCompare(String(x.savedAt)));
+      applyingRemote = true;
+      store.set('unreadMarks', unread); store.set('savedDel', savedDel); saveRead();
+      applyingRemote = false;
+      kv.set('saved', state.saved);
+      // 3. send the combined result back
+      const values = {}; SYNC_KEYS.forEach(k => { const v = store.get(k, undefined); if (v !== undefined) values[k] = v; });
+      await workerJson('/sync', { method: 'POST', body: JSON.stringify({
+        settings: { ts: store.get('settingsTs', 0), values }, read: [...state.read].slice(-3000), unreadMarks: unread,
+        saved: state.saved.slice(0, 300), savedDel, by: navigator.userAgent.includes('Mobile') ? 'phone' : 'computer', at: Date.now() }) });
+      store.set('lastSync', Date.now());
+      $('syncStatus').textContent = 'On ✓ Last synced just now.';
+      if (changed) { setTimeout(() => location.reload(), 300); return; }   // settings came from the other device: reload to apply them
+      if (state.read.size !== readBefore || state.saved.map(x => x.id).join() !== savedBefore) { renderTabs(); if (!document.querySelector('.view.open')) load(false); }
+    } catch (e) { $('syncStatus').textContent = '✗ ' + e.message; }
+    finally { syncing = false; applyingRemote = false; }
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (!state.sync) return;
+    if (document.hidden) { clearTimeout(syncTimer); syncNow(false); }                       // leaving the app: send changes now
+    else if (Date.now() - store.get('lastSync', 0) > 60000) syncNow(false);             // back in the app: fetch the other device's changes
+  });
+  $('syncOnBtn').onclick = async () => {
+    if (!state.worker || !state.workerKey) { $('syncStatus').textContent = '✗ Enter your Worker address and key above (More sources) first.'; return; }
+    state.sync = true; localStorage.setItem('mn_sync', 'true'); $('syncStatus').textContent = 'Syncing…';
+    await syncNow(true); renderSettings();
+  };
+  $('syncOffBtn').onclick = () => { state.sync = false; localStorage.setItem('mn_sync', 'false'); $('syncStatus').textContent = 'Off'; renderSettings(); };
+  $('syncNowBtn').onclick = () => { $('syncStatus').textContent = 'Syncing…'; syncNow(true); };
+
   // ---------- Start ----------
   applyLook(); renderTabs();
   await mergeBackgroundCalls();
   load(false); syncConfig(); checkHashOpen();
+  if (state.sync) syncNow(false);
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch {}
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').then(() => { setupBgSync(); scheduleNotifSync(); }).catch(() => {});
 })();
