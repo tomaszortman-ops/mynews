@@ -1,10 +1,11 @@
 // My News service worker: keeps the app working offline, serves downloaded pictures,
 // refreshes Guardian topics in the background when Android allows, and shows notifications.
-const CACHE = 'mynews-v19';
+const CACHE = 'mynews-v21';
 const IMG_CACHE = 'mynews-img';
 const SHELL = ['./', 'index.html', 'manifest.json', 'icon-192.png', 'icon-512.png'];
 
-self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL))); self.skipWaiting(); });
+// {cache: 'reload'} makes sure a new version stores fresh files, not old ones from the browser's cache
+self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' }))))); self.skipWaiting(); });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE && k !== IMG_CACHE).map(k => caches.delete(k)))));
   self.clients.claim();
@@ -19,10 +20,14 @@ self.addEventListener('fetch', e => {
     return;
   }
   if (url.origin !== location.origin) return;            // never touch API calls
-  // App files: network first so updates show up; fall back to cache when offline
-  e.respondWith(fetch(req).then(r => {
-    const copy = r.clone(); caches.open(CACHE).then(c => c.put(req, copy)); return r;
-  }).catch(() => caches.match(req).then(r => r || caches.match('index.html'))));
+  // App files: open instantly from the saved copy, and fetch any update in the background
+  // (a weak connection can no longer keep the app on a blank screen)
+  e.respondWith(caches.open(CACHE).then(async c => {
+    const saved = (await c.match(req, { ignoreSearch: true })) || (req.mode === 'navigate' ? (await c.match('index.html')) || (await c.match('./')) : null);
+    const fresh = fetch(req).then(r => { if (r.ok) c.put(req, r.clone()); return r; }).catch(() => null);
+    if (saved) { e.waitUntil(fresh); return saved; }
+    return (await fresh) || new Response('Offline', { status: 503, headers: { 'Content-Type': 'text/plain' } });
+  }));
 });
 
 // ---------- Small IndexedDB helper (same store the app uses) ----------

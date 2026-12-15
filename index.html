@@ -357,6 +357,9 @@
     <h3>Offline</h3>
     <div class="grid"><button class="btn" id="dlBtn2">⬇ Download everything now</button></div>
     <p class="hint" id="dlInfo">Downloads the full text and pictures of all unread articles so they're ready without signal. Same as ⬇ at the top.</p>
+    <h4>Keep articles ready offline automatically</h4>
+    <div class="grid" id="autoDlGrid"></div>
+    <p class="hint">While the app is open, it quietly saves the full text and pictures of new unread articles (at most every 30 minutes), so they are there when you lose signal. Same as tapping ⬇, without the tapping.</p>
     <h4>Background refresh</h4>
     <div class="grid" id="bgGrid"></div>
     <p class="hint" id="bgStatus"></p>
@@ -530,6 +533,7 @@
     wkey: store.get('wkey', ''),
     worker: store.get('worker', ''),
     hidePaid: store.get('hidePaid', false),
+    autoDl: store.get('autoDl', 'wifi'),
     sync: store.get('sync', false),
     measure: store.get('measure', 'wifi'),
     group: store.get('group', true),
@@ -652,6 +656,13 @@
   const keepCutoff = () => Date.now() - state.keepDays * 86400000;
   const prune = items => items.filter(a => Date.parse(a.date) >= keepCutoff()).slice(0, PER_TOPIC_MAX);
 
+  // Never wait forever on a weak connection
+  async function fetchT(url, opts = {}, ms = 12000) {
+    const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), ms);
+    try { return await fetch(url, Object.assign({}, opts, { signal: ctl.signal })); }
+    catch (e) { throw new Error(e.name === 'AbortError' ? 'Connection too slow' : 'No connection'); }
+    finally { clearTimeout(tm); }
+  }
   const escHtml = t => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const textToHtml = t => String(t || '').split(/\n\s*\n|\n/).map(x => x.trim()).filter(Boolean).map(x => '<p>' + escHtml(x) + '</p>').join('');
   const wnaDate = d => d.toISOString().slice(0, 19).replace('T', ' ');
@@ -662,14 +673,14 @@
     const cached = await kv.get(ck);
     const old = cached ? cached.items : [];
     if (!force && cached && Date.now() - cached.at < PL_TTL) return prune(old);
-    if (!state.wkey) { if (old.length) return prune(old); throw new Error('Add your World News API key in Settings for Polish news'); }
+    if (!state.wkey) { if (old.length) { netTrouble = true; return prune(old); } throw new Error('Add your World News API key in Settings for Polish news'); }
     const NUM = 50, COST = 1 + NUM * 0.01;
     const since = old.length ? new Date(Date.parse(old[0].date) + 1000) : new Date(keepCutoff());
     const fresh = [];
     for (let page = 0; page < 2; page++) {
       if (pointsLeft() < COST || (page > 0 && pointsLeft() < state.wbudget * 0.3)) {
         if (page > 0) break;
-        if (old.length) return prune(old);
+        if (old.length) { netTrouble = true; return prune(old); }
         throw new Error('Polish news: daily points budget reached — showing saved articles');
       }
       const p = new URLSearchParams({
@@ -679,12 +690,12 @@
       if (t.cat) p.set('categories', t.cat);
       if (t.q) p.set('text', t.q);
       let res;
-      try { res = await fetch(WNA + '?' + p); }
-      catch (e) { if (page > 0) break; if (old.length) return prune(old); throw new Error('Polish news: could not reach World News API (no connection, or the browser blocked it)'); }
+      try { res = await fetchT(WNA + '?' + p); }
+      catch (e) { if (page > 0) break; if (old.length) { netTrouble = true; return prune(old); } throw new Error('Polish news: could not reach World News API (no connection, or the browser blocked it)'); }
       if (!res.ok) {
         addPoints(1);
         if (page > 0) break;
-        if (old.length) return prune(old);
+        if (old.length) { netTrouble = true; return prune(old); }
         if (res.status === 401 || res.status === 403) throw new Error('World News API key not accepted — check it in Settings');
         if (res.status === 402 || res.status === 429) throw new Error('World News API daily points used up — try again tomorrow');
         throw new Error('World News API error ' + res.status);
@@ -744,7 +755,7 @@
   }
 
   // ---------- RSS sources through the user's Cloudflare Worker ----------
-  async function viaWorker(url, ms = 15000) {
+  async function viaWorker(url, ms = 12000) {
     if (!state.worker || !state.workerKey) throw new Error('Set up your Worker in Settings → More sources');
     const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), ms);
     try {
@@ -810,7 +821,7 @@
     if (!force && cached && Date.now() - cached.at < FEED_TTL) return prune(old);
     let feed;
     try { feed = parseFeed(await viaWorker(t.url)); if (!feed) throw new Error('not a feed'); }
-    catch (e) { if (old.length) return prune(old); throw new Error(t.label + ': ' + e.message); }
+    catch (e) { if (old.length) { netTrouble = true; return prune(old); } throw new Error(t.label + ': ' + e.message); }
     const lang = (t.lang || feed.lang || 'en').slice(0, 2);
     const oldMap = new Map(old.map(a => [a.id, a]));
     const fresh = feed.items.map(x => {
@@ -939,7 +950,7 @@
       // Safety budget: never go past your daily budget; extra pages only while plenty is left
       if (callsLeft() <= 0 || (page > 1 && callsLeft() < state.budget * 0.25)) {
         if (page > 1) break;
-        if (old.length) return prune(old);
+        if (old.length) { netTrouble = true; return prune(old); }
         throw new Error('Daily call budget reached — showing saved articles. It resets at midnight.');
       }
       const p = new URLSearchParams({
@@ -950,11 +961,11 @@
       // After the first load, only ask for articles from the day of the newest one we already have
       if (newestOld) p.set('from-date', newestOld.slice(0, 10));
       let res;
-      try { countCall(); res = await fetch(API + 'search?' + p); }
-      catch (e) { if (page > 1) break; if (old.length) return prune(old); throw new Error('No connection'); }
+      try { countCall(); res = await fetchT(API + 'search?' + p); }
+      catch (e) { if (page > 1) break; if (old.length) { netTrouble = true; return prune(old); } throw new Error('No connection'); }
       if (!res.ok) {
         if (page > 1) break;
-        if (old.length) return prune(old);
+        if (old.length) { netTrouble = true; return prune(old); }
         if (res.status === 401 || res.status === 403) throw new Error('API key not accepted — check it in Settings');
         if (res.status === 429) throw new Error('Daily/rate limit reached — try again later');
         throw new Error('Guardian API error ' + res.status);
@@ -1176,9 +1187,28 @@
     }
     const topics = state.current === 'all' ? state.topics.filter(t => !isPl(t) && isOn(t)) : state.topics.filter(t => isOn(t) && topicKey(t) === state.current);
     if (!topics.length) { $('list').innerHTML = ''; setStatus('No topics yet — add some in Settings ⚙'); return; }
-    setStatus('Loading…');
+    // Step 1: show what's already saved on the phone straight away (works with no signal at all)
+    const cached = await Promise.all(topics.map(t => kv.get('feed_' + topicKey(t))));
+    if (token !== loadToken) return;
+    const hasCached = cached.some(c => c && c.items.length);
+    if (hasCached) await present(token, cached.map(c => ({ status: 'fulfilled', value: c ? prune(c.items) : [] })), true);
+    if (token !== loadToken) return;
+    if (!navigator.onLine) {
+      if (!hasCached) { $('list').innerHTML = ''; setStatus('Offline: nothing saved for this tab yet.'); }
+      else setStatus('📴 Offline · ' + $('status').textContent);
+      return;
+    }
+    if (!hasCached) setStatus('Loading…');
+    else if (force || cached.some(c => !c || Date.now() - c.at > FEED_TTL)) setStatus('⟳ Updating… · ' + $('status').textContent);
+    // Step 2: ask for anything new, then update the list
+    netTrouble = false;
     const results = await Promise.allSettled(topics.map(t => fetchTopic(t, force)));
     if (token !== loadToken) return;
+    present(token, results, false);
+    autoOffline();
+  }
+  let lastShownIds = '', netTrouble = false;
+  async function present(token, results, fromCache) {
     const seen = new Set(); let items = [];
     results.forEach(r => { if (r.status === 'fulfilled') r.value.forEach(a => { if (!seen.has(a.id)) { seen.add(a.id); items.push(a); } }); });
     items.sort((a, b) => b.date.localeCompare(a.date));
@@ -1188,9 +1218,12 @@
     if (state.hidePaid) items = items.filter(a => paidHint(a) !== 'partial');
     const groups = state.group ? groupItems(items) : items.map(a => [a]);
     const unreadGroups = groups.filter(g => g.some(a => !state.read.has(a.id)));
-    shownGroups = state.hideRead ? unreadGroups : groups;
-    shown = shownGroups.map(g => g[0]);
-    render();
+    const nextGroups = state.hideRead ? unreadGroups : groups;
+    const ids = nextGroups.map(g => g.map(a => a.id).join('+')).join(',');
+    // don't redraw (and lose your place) if nothing changed since the saved copy was shown
+    if (fromCache || ids !== lastShownIds || !$('list').children.length) {
+      shownGroups = nextGroups; shown = shownGroups.map(g => g[0]); render(); lastShownIds = ids;
+    }
     if (state.current === 'all' && state.trending) {
       // trending also looks at saved Polish articles (no extra API calls)
       const pl = (await Promise.all(state.topics.filter(isPl).map(t => kv.get('feed_' + topicKey(t))))).flatMap(c => c ? prune(c.items) : []);
@@ -1198,9 +1231,11 @@
     } else $('trend').innerHTML = '';
     if (state.current === 'all' && state.gtrends) renderGoogleTrends(items); else $('gtrend').innerHTML = '';
     const merged = items.length - groups.length;
-    setStatus(err ? err.reason.message : !items.length ? 'No articles found'
+    if (fromCache && !items.length) return;
+    const pre = !fromCache && netTrouble && items.length ? '📴 Saved articles (weak or no connection) · ' : '';
+    setStatus(err ? (items.length ? '📴 Showing saved articles (' + err.reason.message.toLowerCase() + ')' : err.reason.message) : !items.length ? 'No articles found'
       : !unreadGroups.length ? "You're all caught up ✓ — new articles appear as they're published"
-      : unreadGroups.length + (state.group ? ' unread stories' : ' unread') + (merged > 0 ? ' · ' + merged + ' duplicates grouped' : '') + (mutedCount ? ' · ' + mutedCount + ' muted' : ''));
+      : pre + unreadGroups.length + (state.group ? ' unread stories' : ' unread') + (merged > 0 ? ' · ' + merged + ' duplicates grouped' : '') + (mutedCount ? ' · ' + mutedCount + ' muted' : ''));
   }
 
   // ---------- Rendering ----------
@@ -1213,7 +1248,7 @@
     all.forEach(x => {
       const b = el('button', 'chip' + (x.k === state.current ? ' on' : ''), x.label);
       if (x.n) b.appendChild(el('span', 'n', x.n));
-      b.onclick = () => { state.topicFilter = null; state.current = x.k; store.set('current', x.k); renderTabs(); window.scrollTo(0, 0); load(false); };
+      b.onclick = () => { state.topicFilter = null; state.current = x.k; store.set('current', x.k); lastShownIds = ''; renderTabs(); window.scrollTo(0, 0); load(false); };
       tabs.appendChild(b);
     });
     const on = tabs.querySelector('.on'); if (on) on.scrollIntoView({ inline: 'center', block: 'nearest' });
@@ -1625,6 +1660,7 @@
     choices('gtGrid', 'gtrends', [['', 'Off'], ['GB', '🇬🇧 UK'], ['PL', '🇵🇱 Poland'], ['both', 'Both']]);
     choices('briefModeGrid', 'briefMode', [['full', 'Full articles'], ['heads', 'Headlines + summaries']]);
     choices('briefMaxGrid', 'briefMax', [[5, '5'], [10, '10'], [15, '15'], [30, '30']]);
+    choices('autoDlGrid', 'autoDl', [['wifi', 'On Wi-Fi'], ['always', 'Always'], ['off', 'Off (only when I tap ⬇)']]);
     choices('bgGrid', 'bg', [[true, 'On'], [false, 'Off']], setupBgSync);
     const ld = store.get('lastDownload', ''); $('dlInfo').textContent = 'Downloads the full text and pictures of all unread articles so they are ready without signal. Same as ⬇ at the top.' + (ld ? ' Last download: ' + ago(ld) + '.' : '');
     const ng = $('nkwGrid'); ng.innerHTML = '';
@@ -1846,11 +1882,20 @@
   // ---------- Offline: download everything ----------
   const IMG_CACHE = 'mynews-img';
   let downloading = false;
-  async function downloadAll() {
+  // Quietly keep unread articles (full text + pictures) ready offline, at most every 30 minutes
+  function autoOffline() {
+    if (state.autoDl === 'off' || downloading || !navigator.onLine) return;
+    if (Date.now() - store.get('lastAutoDl', 0) < 30 * 60 * 1000) return;
+    const c = navigator.connection;
+    if (state.autoDl === 'wifi' && c && (c.saveData || (c.type && c.type !== 'wifi' && c.type !== 'ethernet'))) return;
+    setTimeout(() => { if (!downloading && navigator.onLine) { store.set('lastAutoDl', Date.now()); downloadAll(true); } }, 4000);
+  }
+  async function downloadAll(quiet) {
     if (downloading) return; downloading = true;
+    const say = t => { if (!quiet) setStatus(t); };
     const btns = [$('dlBtn'), $('dlBtn2')]; btns.forEach(b => b.disabled = true);
     try {
-      setStatus('⬇ Checking for new articles…');
+      say('⬇ Checking for new articles…');
       const res = await Promise.allSettled(state.topics.filter(isOn).map(t => fetchTopic(t, false)));
       const seen = new Set(); const items = [];
       res.forEach(r => { if (r.status === 'fulfilled') r.value.forEach(a => { if (!seen.has(a.id)) { seen.add(a.id); items.push(a); } }); });
@@ -1858,7 +1903,7 @@
       const needText = unread.filter(a => a.needsText && !a.body);
       let done = 0, failed = 0; const q = needText.slice();
       await Promise.all([0, 1, 2].map(async () => {
-        while (q.length) { const a = q.shift(); try { await getFullText(a); } catch { failed++; } done++; setStatus('⬇ Full text ' + done + ' / ' + needText.length + '…'); }
+        while (q.length) { const a = q.shift(); try { await getFullText(a); } catch { failed++; } done++; say('⬇ Full text ' + done + ' / ' + needText.length + '…'); }
       }));
       let pics = 0;
       if (state.pics !== 'off' && 'caches' in window) {
@@ -1880,20 +1925,20 @@
                 if (r.ok) { await cache.put(u, r); pics++; }
               } else pics++;
             } catch {}
-            pd++; setStatus('⬇ Pictures ' + pd + ' / ' + urls.length + '…');
+            pd++; say('⬇ Pictures ' + pd + ' / ' + urls.length + '…');
           }
         }));
         const keys = await cache.keys();                               // keep the picture store tidy
         for (const k of keys.slice(0, Math.max(0, keys.length - 600))) await cache.delete(k);
       }
       store.set('lastDownload', new Date().toISOString());
-      setStatus('✓ Ready offline: ' + unread.length + ' unread articles' + (pics ? ', ' + pics + ' pictures' : '') + (failed ? ' (' + failed + " couldn't be fetched)" : ''));
-      renderTabs(); render();
-    } catch (e) { setStatus('Download stopped: ' + e.message); }
+      say('✓ Ready offline: ' + unread.length + ' unread articles' + (pics ? ', ' + pics + ' pictures' : '') + (failed ? ' (' + failed + " couldn't be fetched)" : ''));
+      if (!quiet) { renderTabs(); render(); } else store.set('lastDownload', new Date().toISOString());
+    } catch (e) { say('Download stopped: ' + e.message); }
     finally { downloading = false; btns.forEach(b => b.disabled = false); }
   }
-  $('dlBtn').onclick = downloadAll;
-  $('dlBtn2').onclick = () => { history.back(); setTimeout(downloadAll, 300); };
+  $('dlBtn').onclick = () => downloadAll(false);
+  $('dlBtn2').onclick = () => { history.back(); setTimeout(() => downloadAll(false), 300); };
 
   // ---------- Background refresh (Android decides when) ----------
   // The background worker can't read the app's settings, so keep a copy where it can
@@ -2107,6 +2152,9 @@
   };
   $('syncOffBtn').onclick = () => { state.sync = false; localStorage.setItem('mn_sync', 'false'); $('syncStatus').textContent = 'Off'; renderSettings(); };
   $('syncNowBtn').onclick = () => { $('syncStatus').textContent = 'Syncing…'; syncNow(true); };
+
+  window.addEventListener('online', () => { setStatus('Back online ⟳'); load(false); });
+  window.addEventListener('offline', () => { const t = $('status').textContent; if (!/Offline/.test(t)) setStatus('📴 Offline · ' + t); });
 
   // ---------- Start ----------
   applyLook(); renderTabs();
