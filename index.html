@@ -160,6 +160,7 @@
   .related li { padding: 12px 0; border-bottom: 1px solid var(--line); cursor: pointer; }
   .related li.read { opacity: .55; }
   .related .rh { font-family: system-ui, sans-serif; font-size: 16px; font-weight: 600; line-height: 1.3; }
+  .off-ok { font-size: 11px; }
   .source { font-size: 12px; color: var(--muted); margin-top: 28px; padding-top: 12px; border-top: 1px solid var(--line); }
 
   .settings { max-width: 680px; margin: 0 auto; padding: 16px 18px 80px; }
@@ -359,7 +360,7 @@
     <p class="hint" id="dlInfo">Downloads the full text and pictures of all unread articles so they're ready without signal. Same as ⬇ at the top.</p>
     <h4>Keep articles ready offline automatically</h4>
     <div class="grid" id="autoDlGrid"></div>
-    <p class="hint">While the app is open, it quietly saves the full text and pictures of new unread articles (at most every 30 minutes), so they are there when you lose signal. Same as tapping ⬇, without the tapping.</p>
+    <p class="hint">While the app is open, it quietly saves the full text and pictures of every new unread article as soon as it appears, so they are there when you lose signal. 📥 in the list marks articles that are saved.</p>
     <h4>Background refresh</h4>
     <div class="grid" id="bgGrid"></div>
     <p class="hint" id="bgStatus"></p>
@@ -718,12 +719,38 @@
     }
     return mergeSave(ck, fresh, old);
   }
-  async function mergeSave(ck, fresh, old) {
-    const byId = new Map();
-    [...fresh, ...old].forEach(a => { if (!byId.has(a.id)) byId.set(a.id, a); });
-    const merged = prune([...byId.values()].sort((a, b) => b.date.localeCompare(a.date)));
-    await kv.set(ck, { at: Date.now(), items: merged });
-    return merged;
+  // Saves happen one at a time and always start from what's stored right now,
+  // so two downloads finishing together can't wipe out each other's work.
+  let saveQ = Promise.resolve();
+  const queued = fn => (saveQ = saveQ.then(fn, fn));
+  function mergeSave(ck, fresh, old) {
+    return queued(async () => {
+      const cur = await kv.get(ck);
+      const stored = new Map((cur ? cur.items : old).map(a => [a.id, a]));
+      const byId = new Map();
+      fresh.forEach(a => { const s2 = stored.get(a.id); byId.set(a.id, s2 && s2.body && !a.body ? s2 : a); });   // never lose downloaded text
+      stored.forEach((a, id) => { if (!byId.has(id)) byId.set(id, a); });
+      const merged = prune([...byId.values()].sort((a, b) => b.date.localeCompare(a.date)));
+      await kv.set(ck, { at: Date.now(), items: merged });
+      return merged;
+    });
+  }
+  // Put a downloaded article into every saved list that contains it
+  function storeArticle(a) {
+    return queued(async () => {
+      for (const t of state.topics.filter(isRss)) {
+        const ck = 'feed_' + topicKey(t); const c = await kv.get(ck);
+        if (c && c.items.some(x => x.id === a.id)) { c.items = c.items.map(x => x.id === a.id ? Object.assign({}, x, a) : x); await kv.set(ck, c); }
+      }
+    });
+  }
+  // The saved copy of an article, if a download has completed since the list was drawn
+  async function savedCopy(a) {
+    for (const t of state.topics.filter(isRss)) {
+      const c = await kv.get('feed_' + topicKey(t)); const f = c && c.items.find(x => x.id === a.id && x.body);
+      if (f) return f;
+    }
+    return null;
   }
 
   function mapGuardian(x) {
@@ -844,13 +871,67 @@
       document.head.appendChild(sc);
     }));
   }
-  function simpleExtract(doc) {
-    let best = null, score = 0;
-    doc.querySelectorAll('article, main, [itemprop="articleBody"], .article-body, .entry-content, .post-content, div, section').forEach(c => {
-      const sc = [...c.querySelectorAll(':scope > p, :scope > div > p')].reduce((s, p) => s + p.textContent.trim().length, 0);
-      if (sc > score) { score = sc; best = c; }
+  // Method 2: find the block of the page that holds most of the article's paragraphs,
+  // then rebuild the article from its paragraphs and headings only (no menus or link lists)
+  function paragraphExtract(doc) {
+    doc.querySelectorAll('script, style, noscript, nav, header, footer, aside, form, [role="navigation"], [role="complementary"], [class*="related" i], [class*="newsletter" i], [class*="share" i], [class*="comment" i]').forEach(e => e.remove());
+    const linkRatio = e => { const t = e.textContent.length || 1; let l = 0; e.querySelectorAll('a').forEach(a => l += a.textContent.length); return l / t; };
+    const ps = [...doc.querySelectorAll('p')].filter(p => p.textContent.trim().length > 40 && linkRatio(p) < 0.5);
+    const total = ps.reduce((s, p) => s + p.textContent.trim().length, 0);
+    if (total < 150) return '';
+    const sum = new Map();
+    ps.forEach(p => { const n = p.textContent.trim().length; for (let e = p.parentElement; e && e !== doc.documentElement; e = e.parentElement) sum.set(e, (sum.get(e) || 0) + n); });
+    // the smallest block that still holds 80% of all paragraph text
+    let box = doc.body;
+    for (const [e, n] of sum) if (n >= total * 0.8 && box.contains(e) && e !== box) box = e;
+    let changed = true;
+    while (changed) { changed = false; for (const c of box.children) if ((sum.get(c) || 0) >= total * 0.8) { box = c; changed = true; break; } }
+    const out = [];
+    box.querySelectorAll('p, h2, h3, h4, blockquote, ul, ol, figure').forEach(e => {
+      if (e.parentElement.closest('blockquote, ul, ol, figure') && box.contains(e.parentElement.closest('blockquote, ul, ol, figure'))) return;
+      const t = e.textContent.trim();
+      if (e.tagName === 'FIGURE') { if (e.querySelector('img')) out.push(e.outerHTML); return; }
+      if (!t || linkRatio(e) > 0.6) return;
+      if (e.tagName === 'P' && t.length < 25 && !/[.!?:"”]$/.test(t)) return;
+      out.push(e.outerHTML);
     });
-    return best ? best.innerHTML : '';
+    return out.join('');
+  }
+  // Method 3: the full text that many news sites include for search engines (only if the article is free)
+  function structuredBody(doc) {
+    let body = '', paid = false;
+    doc.querySelectorAll('script[type="application/ld+json"]').forEach(sc => {
+      try {
+        (function walk(o) {
+          if (!o || typeof o !== 'object') return;
+          if (Array.isArray(o)) return o.forEach(walk);
+          if ('isAccessibleForFree' in o && /^false$/i.test(String(o.isAccessibleForFree))) paid = true;
+          if (typeof o.articleBody === 'string' && o.articleBody.length > body.length) body = o.articleBody;
+          Object.values(o).forEach(walk);
+        })(JSON.parse(sc.textContent));
+      } catch {}
+    });
+    if (paid || body.length < 300) return '';
+    body = htmlToText(body.replace(/\r/g, '').replace(/\n/g, '¶')).replace(/¶/g, '\n');
+    let parts = body.split(/\n+/).map(x => x.trim()).filter(Boolean);
+    if (parts.length < 3) {   // one long block: split into paragraphs of ~3 sentences
+      const sents = body.match(/[^.!?]+[.!?]+["'”»)]*\s*|[^.!?]+$/g) || [body]; parts = [];
+      for (let i = 0; i < sents.length; i += 3) parts.push(sents.slice(i, i + 3).join('').trim());
+    }
+    return parts.map(x => '<p>' + escHtml(x) + '</p>').join('');
+  }
+  async function extractArticle(html, url) {
+    const make = () => { const d = new DOMParser().parseFromString(html, 'text/html'); const b = d.createElement('base'); b.href = url; d.head.prepend(b); return d; };
+    const tries = [];
+    if (await loadReadability()) { try { const r = new window.Readability(make()).parse(); if (r && r.content) tries.push({ how: 'reader', html: r.content }); } catch {} }
+    try { const h = paragraphExtract(make()); if (h) tries.push({ how: 'paragraphs', html: h }); } catch {}
+    try { const h = structuredBody(make()); if (h) tries.push({ how: 'structured', html: h }); } catch {}
+    tries.forEach(t => t.len = htmlToText(t.html).length);
+    if (!tries.length) return null;
+    const longest = Math.max(...tries.map(t => t.len));
+    // Reader View keeps formatting best, so use it unless another method found clearly more text
+    const reader = tries.find(t => t.how === 'reader');
+    return reader && reader.len >= longest * 0.85 ? reader : tries.sort((a, b) => b.len - a.len)[0];
   }
   // ---------- Paywall detection ----------
   // Looks for several kinds of evidence and returns 'partial' (sure), 'maybe' (some signs) or 'full'
@@ -921,19 +1002,14 @@
     const pre = new DOMParser().parseFromString(html, 'text/html');   // untouched copy for paywall checks
     const og = doc.querySelector('meta[property="og:image"]');
     if (!a.thumb && og) a.thumb = og.getAttribute('content') || '';
-    let body = '';
-    if (await loadReadability()) { try { const r = new window.Readability(doc).parse(); if (r && r.content) body = r.content; } catch {} }
-    if (!body) body = simpleExtract(new DOMParser().parseFromString(html, 'text/html'));
+    const best = await extractArticle(html, a.url);
+    const body = best ? best.html : '';
     const text = htmlToText(body);
-    if (text.length < 200) throw new Error('Could not find the article text on the page');
-    a.body = body; a.needsText = false; a.words = text.split(/\s+/).length;
+    if (text.length < 120) throw new Error('Could not find the article text on the page');
+    a.body = body; a.needsText = false; a.words = text.split(/\s+/).length; a.how = best.how; a.savedAt2 = Date.now(); delete a.fetchError;
     a.paywall = paywallCheck(pre, text); delete a.partial;
     notePaywall(a.credit || a.section, a.paywall.level);
-    // save back into the topic's cache so it's there offline next time
-    for (const t of state.topics.filter(isRss)) {
-      const ck = 'feed_' + topicKey(t); const c = await kv.get(ck);
-      if (c && c.items.some(x => x.id === a.id)) { c.items = c.items.map(x => x.id === a.id ? a : x); await kv.set(ck, c); }
-    }
+    await storeArticle(a);   // saved so it's there offline next time
   }
 
   async function fetchTopic(t, force) {
@@ -1223,6 +1299,9 @@
     // don't redraw (and lose your place) if nothing changed since the saved copy was shown
     if (fromCache || ids !== lastShownIds || !$('list').children.length) {
       shownGroups = nextGroups; shown = shownGroups.map(g => g[0]); render(); lastShownIds = ids;
+    } else {
+      // same articles: keep your place on screen, just swap in the newer copies and update their labels
+      shownGroups = nextGroups; shown = shownGroups.map(g => g[0]); shown.forEach(refreshMeta);
     }
     if (state.current === 'all' && state.trending) {
       // trending also looks at saved Polish articles (no extra API calls)
@@ -1270,6 +1349,10 @@
     const ph = paidHint(a);
     if (ph === 'partial') meta.appendChild(el('span', 'badge paid', '🔒 Paid'));
     else if (ph === 'likely') meta.appendChild(el('span', 'badge paid', '🔒 Likely paid'));
+    if (a.id.startsWith('rss:')) {
+      if (a.body) meta.appendChild(el('span', 'off-ok', ' 📥'));
+      else if (!navigator.onLine) meta.appendChild(el('span', 'badge', 'not saved offline'));
+    }
     if (isRead) meta.appendChild(el('span', 'badge', '✓ Read'));
     return meta;
   }
@@ -1409,7 +1492,7 @@
       box.appendChild(t); bannerBox.appendChild(box);
     };
     const bodyBox = el('div'); art.appendChild(bodyBox);
-    art.appendChild(el('div', 'source', 'Source: ' + (a.credit || 'The Guardian')));
+    const srcLine = el('div', 'source', 'Source: ' + (a.credit || 'The Guardian')); art.appendChild(srcLine);
     const relBox = el('div', 'related'); art.appendChild(relBox);
     art.setAttribute('lang', a.lang || 'en');
     const showLead = () => { leadBox.innerHTML = ''; if (a.thumb && (state.pics === 'article' || state.pics === 'both')) leadBox.appendChild(picture(a.thumb, 'lead' + (state.leadStyle === 'framed' ? '' : ' ' + state.leadStyle))); };
@@ -1420,7 +1503,9 @@
         const inl = state.inlinePics && state.pics !== 'off' && a.id.startsWith('rss:');
         const b = cleanBody(a.body, { images: inl, base: a.url, skip: a.thumb }); b.className = 'body'; bodyBox.appendChild(b);
       }
-      else { bodyBox.appendChild(el('p', 'note', 'Full text unavailable' + (a.fetchError ? ' (' + a.fetchError + ')' : '') + '. Showing the summary.'));
+      else { bodyBox.appendChild(el('p', 'note', !navigator.onLine && a.needsText
+               ? '📴 This article wasn\'t saved before you went offline, so only the summary is here. It will load by itself when you\'re back online.'
+               : 'Full text unavailable' + (a.fetchError ? ' (' + a.fetchError + ')' : '') + '. Showing the summary.'));
              const b = el('div', 'body'); b.appendChild(el('p', null, a.trail || '')); bodyBox.appendChild(b); }
     };
     const archiveIt = () => {
@@ -1434,6 +1519,14 @@
     $('reader').scrollTop = 0;
     showLead(); showBanner();
     if (a.needsText && !a.body) {
+      const copy = await savedCopy(a);
+      if (copy) { Object.assign(a, copy); showLead(); showBanner(); }
+      if (art.dataset.id !== a.id) return;
+    }
+    if (a.needsText && !a.body && !navigator.onLine) {
+      const retry = () => { window.removeEventListener('online', retry); if ($('articleEl').dataset.id === a.id) openArticle(a, null, opts); };
+      window.addEventListener('online', retry);
+    } else if (a.needsText && !a.body) {
       bodyBox.appendChild(el('p', 'note', 'Fetching the full article…'));
       try { await getFullText(a); a.fetchError = ''; } catch (e) { a.fetchError = e.message; }
       if (art.dataset.id !== a.id) return;   // user already opened something else
@@ -1441,6 +1534,7 @@
       if (a.body && isSaved(a.id)) { state.saved = state.saved.map(x => x.id === a.id ? Object.assign({}, a, { savedAt: x.savedAt }) : x); kv.set('saved', state.saved); }
     }
     showBody();
+    if (a.id.startsWith('rss:') && a.body) srcLine.textContent = 'Source: ' + (a.credit || '') + ' · ' + (a.words || 0) + ' words · 📥 saved for offline';
     showRelated(a, opts.group || [a], relBox);
     if (!state.archive.some(x => x.id === a.id) || a.body) archiveIt();
   }
@@ -1885,7 +1979,7 @@
   // Quietly keep unread articles (full text + pictures) ready offline, at most every 30 minutes
   function autoOffline() {
     if (state.autoDl === 'off' || downloading || !navigator.onLine) return;
-    if (Date.now() - store.get('lastAutoDl', 0) < 30 * 60 * 1000) return;
+    if (Date.now() - store.get('lastAutoDl', 0) < 2 * 60 * 1000) return;   // anything not yet saved is fetched; already-saved articles are skipped
     const c = navigator.connection;
     if (state.autoDl === 'wifi' && c && (c.saveData || (c.type && c.type !== 'wifi' && c.type !== 'ethernet'))) return;
     setTimeout(() => { if (!downloading && navigator.onLine) { store.set('lastAutoDl', Date.now()); downloadAll(true); } }, 4000);
@@ -1934,6 +2028,7 @@
       store.set('lastDownload', new Date().toISOString());
       say('✓ Ready offline: ' + unread.length + ' unread articles' + (pics ? ', ' + pics + ' pictures' : '') + (failed ? ' (' + failed + " couldn't be fetched)" : ''));
       if (!quiet) { renderTabs(); render(); } else store.set('lastDownload', new Date().toISOString());
+      if (!document.querySelector('.view.open')) load(false);   // show 📥 and reading times for what was just saved
     } catch (e) { say('Download stopped: ' + e.message); }
     finally { downloading = false; btns.forEach(b => b.disabled = false); }
   }
@@ -2154,7 +2249,7 @@
   $('syncNowBtn').onclick = () => { $('syncStatus').textContent = 'Syncing…'; syncNow(true); };
 
   window.addEventListener('online', () => { setStatus('Back online ⟳'); load(false); });
-  window.addEventListener('offline', () => { const t = $('status').textContent; if (!/Offline/.test(t)) setStatus('📴 Offline · ' + t); });
+  window.addEventListener('offline', () => { const t = $('status').textContent; if (!/Offline/.test(t)) setStatus('📴 Offline · ' + t); shown.forEach(refreshMeta); });
 
   // ---------- Start ----------
   applyLook(); renderTabs();

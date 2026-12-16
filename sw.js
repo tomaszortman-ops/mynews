@@ -1,11 +1,14 @@
 // My News service worker: keeps the app working offline, serves downloaded pictures,
 // refreshes Guardian topics in the background when Android allows, and shows notifications.
-const CACHE = 'mynews-v21';
+const CACHE = 'mynews-v22';
 const IMG_CACHE = 'mynews-img';
 const SHELL = ['./', 'index.html', 'manifest.json', 'icon-192.png', 'icon-512.png'];
+// Firefox's Reader View code, used to pull article text out of web pages: kept locally once downloaded
+const READER = 'https://cdn.jsdelivr.net/npm/@mozilla/readability@0.5.0/Readability.js';
 
 // {cache: 'reload'} makes sure a new version stores fresh files, not old ones from the browser's cache
-self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' }))))); self.skipWaiting(); });
+self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })))
+  .then(() => c.add(new Request(READER, { mode: 'cors' })).catch(() => {})))); self.skipWaiting(); });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE && k !== IMG_CACHE).map(k => caches.delete(k)))));
   self.clients.claim();
@@ -19,6 +22,7 @@ self.addEventListener('fetch', e => {
     e.respondWith(caches.open(IMG_CACHE).then(c => c.match(req.url)).then(r => r || fetch(req)));
     return;
   }
+  if (req.url === READER) { e.respondWith(caches.open(CACHE).then(c => c.match(READER).then(r => r || fetch(req).then(n => { if (n.ok) c.put(READER, n.clone()); return n; })))); return; }
   if (url.origin !== location.origin) return;            // never touch API calls
   // App files: open instantly from the saved copy, and fetch any update in the background
   // (a weak connection can no longer keep the app on a blank screen)
